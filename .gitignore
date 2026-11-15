@@ -14,11 +14,17 @@ venv/
 
 # PyTorch models
 *.pth
-# Pengecualian (izin khusus): model final Stage 1 disimpan via Git LFS
-!backend/stage1_detection/models/best.pth
+*.pt
 *.h5
 *.onnx
 *.tflite
+# Pengecualian Git LFS model
+!backend/stage1_detection/models/best.pth
+!backend/stage2_behavior/models/model.safetensors
+!backend/models/**/.gitkeep
+!backend/models/**/README.md
+!backend/models/**/*.yaml
+!backend/models/**/*.json
 
 # Dataset (large files)
 data/ChickenDet/*

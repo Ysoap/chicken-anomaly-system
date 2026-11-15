@@ -1,7 +1,44 @@
-# Pipeline configuration
-stage1:
+# Pipeline & Model Registry Configuration
+# Controls stage activation, model weights paths, and runtime parameters.
+
+pipeline:
+  score_interval_sec: 1.0
+  max_buffer_records: 20000
+
+stages:
+  stage1:
+    enabled: true
+    name: "RT-DETRv2-S Chicken Detector & Tracker"
+    primary_checkpoint: "backend/models/stage1_detection/stage1_rtdetr_final.pth"
+    fallback_checkpoint: "backend/stage1_detection/models/best.pth"
+    conf_threshold: 0.35
+    tracker: "bytetrack"
+    device: "cuda"
+
+  stage2:
+    enabled: true
+    name: "VideoMAE-Small Behavior Classifier"
+    primary_dir: "backend/models/stage2_behavior"
+    fallback_dir: "backend/stage2_behavior/models"
+    clip_frames: 16
+    frame_stride: 3
+    device: "cuda"
+
+  stage3:
+    enabled: true
+    name: "Unsupervised LSTM Autoencoder"
+    primary_checkpoint: "backend/models/stage3_anomaly/stage3_lstm_ae_final.pt"
+    fallback_checkpoint: "backend/stage3_anomaly/models/stage3_lstm_ae.pt"
+    window_size: 32
+    stride: 16
+    threshold_percentile: 99
+    device: "cpu"
+
+firebase:
   enabled: true
-stage2:
-  enabled: true
-stage3:
-  enabled: true
+  status_path: "/status/current"
+  stream_path: "/stream/info"
+  stages_path: "/stages"
+  daily_logs_path: "/daily_logs"
+  anomalies_path: "/anomalies/events"
+  fcm_topic: "anomalies"

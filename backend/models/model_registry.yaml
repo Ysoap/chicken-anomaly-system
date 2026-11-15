@@ -1,0 +1,40 @@
+# Master Model Registry Configuration for Chicken Anomaly System
+# Used by pipeline orchestrator and API backend to dynamically locate models.
+
+version: "1.0.0"
+
+models:
+  stage1_detection:
+    name: "RT-DETRv2-S Chicken Detector & Tracker"
+    architecture: "rtdetrv2_r18vd"
+    primary_path: "backend/models/stage1_detection/stage1_rtdetr_final.pth"
+    fallback_path: "backend/stage1_detection/models/best.pth"
+    tracker: "bytetrack"
+    input_resolution: [640, 640]
+    conf_threshold: 0.35
+    iou_threshold: 0.50
+    device: "cuda"
+
+  stage2_behavior:
+    name: "VideoMAE-Small Behavior Classifier"
+    architecture: "videomae-small"
+    primary_dir: "backend/models/stage2_behavior"
+    fallback_dir: "backend/stage2_behavior/models"
+    weights_filename: "model.safetensors"
+    config_filename: "config.json"
+    clip_frames: 16
+    frame_stride: 3
+    input_resolution: [224, 224]
+    classes: ["INGESTIVE", "ACTIVE", "RESTING"]
+    device: "cuda"
+
+  stage3_anomaly:
+    name: "Unsupervised LSTM Autoencoder"
+    architecture: "lstm_autoencoder"
+    primary_path: "backend/models/stage3_anomaly/stage3_lstm_ae_final.pt"
+    fallback_path: "backend/stage3_anomaly/models/stage3_lstm_ae.pt"
+    window_size: 32
+    stride: 16
+    num_features: 12
+    threshold_percentile: 99
+    device: "cpu"
