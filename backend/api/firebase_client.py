@@ -1,25 +1,24 @@
 """Firebase client wrapper for the chicken anomaly detection backend.
 
-The pipeline talks to Firebase in three ways:
+The pipeline talks to Firebase in several ways:
 
-- Anomaly events are appended to the Realtime Database path
-  ``/anomalies/events`` so the mobile app can show an alert feed.
-- The latest pipeline status is written to ``/status/current`` so the
-  mobile dashboard can show the current anomaly score at a glance.
-- Push notifications are sent through Firebase Cloud Messaging when a
-  window scores above the Stage 3 anomaly threshold.
+- Real-time pipeline status is written to ``/status/current`` for live dashboard monitoring.
+- Camera and live streaming metadata is maintained under ``/stream/info`` (RTSP, HLS, snapshot URLs).
+- Individual pipeline stage diagnostics are posted under ``/stages/{stage1,stage2,stage3}``.
+- Historical daily metrics and incident logs are organized under ``/daily_logs/{YYYY-MM-DD}``.
+- Real-time anomaly events are appended to ``/anomalies/events``.
+- Push alerts are dispatched via Firebase Cloud Messaging (FCM) on threshold violations.
 
 Credentials are never hardcoded. Pass a service account JSON path to the
 constructor or set the ``FIREBASE_CREDENTIALS`` environment variable.
 When no credentials are available, or when the ``firebase-admin``
 package is not installed, the client runs in a disabled no-op mode: it
 logs what it would have sent and returns ``False`` instead of raising.
-That keeps local development, CI and the pipeline demo working on
-machines without Firebase access.
 """
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
 import os
 from typing import Any, Dict, Optional
@@ -28,13 +27,16 @@ logger = logging.getLogger(__name__)
 
 STATUS_PATH = "/status/current"
 EVENTS_PATH = "/anomalies/events"
+STREAM_PATH = "/stream/info"
+STAGES_PATH = "/stages"
+DAILY_LOGS_PATH = "/daily_logs"
 
 ENV_CREDENTIALS = "FIREBASE_CREDENTIALS"
 ENV_DATABASE_URL = "FIREBASE_DATABASE_URL"
 
 
 class FirebaseClient:
-    """Small defensive wrapper around firebase-admin.
+    """Defensive wrapper around firebase-admin for live monitoring and logging.
 
     Attributes:
         enabled: True only when firebase-admin was initialised with real
@@ -78,8 +80,6 @@ class FirebaseClient:
             )
             return
         try:
-            # Reuse an existing app with the same name when the client is
-            # constructed twice in one process (tests, hot reloads).
             try:
                 self._app = firebase_admin.get_app(self.app_name)
             except ValueError:
@@ -92,7 +92,7 @@ class FirebaseClient:
                 )
             self.enabled = True
             logger.info("Firebase enabled (app name: %s).", self.app_name)
-        except Exception as exc:  # bad path, bad JSON, network, anything
+        except Exception as exc:
             self._init_error = "%s: %s" % (type(exc).__name__, exc)
             logger.warning(
                 "Firebase disabled: could not initialise (%s). "
@@ -100,12 +100,9 @@ class FirebaseClient:
                 self._init_error,
             )
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
     @property
     def status(self) -> Dict[str, Any]:
-        """Small status dict for the /api/v1/status endpoint."""
+        """Status dict for the /api/v1/status endpoint."""
         return {
             "enabled": self.enabled,
             "app_name": self.app_name,
@@ -113,27 +110,11 @@ class FirebaseClient:
             "error": self._init_error,
         }
 
-    def push_anomaly_event(self, event: Dict[str, Any]) -> bool:
-        """Append one anomaly event under /anomalies/events.
-
-        Returns True when the event was written, False in no-op mode or
-        on failure. Never raises.
-        """
-        if not self.enabled:
-            logger.info("Firebase no-op: would push anomaly event %s", event)
-            return False
-        try:
-            from firebase_admin import db
-
-            ref = db.reference(EVENTS_PATH, app=self._app)
-            ref.push(event)
-            return True
-        except Exception as exc:
-            logger.warning("Failed to push anomaly event: %s", exc)
-            return False
-
+    # ------------------------------------------------------------------
+    # Live Monitoring & Stream Methods
+    # ------------------------------------------------------------------
     def update_current_status(self, status: Dict[str, Any]) -> bool:
-        """Overwrite /status/current with the latest pipeline status."""
+        """Overwrite /status/current with the latest pipeline and flock status."""
         if not self.enabled:
             logger.info("Firebase no-op: would update status %s", status)
             return False
@@ -147,6 +128,122 @@ class FirebaseClient:
             logger.warning("Failed to update current status: %s", exc)
             return False
 
+    def update_stream_info(self, info: Dict[str, Any]) -> bool:
+        """Update live camera and RTSP/HLS/Snapshot stream metadata under /stream/info."""
+        if not self.enabled:
+            logger.info("Firebase no-op: would update stream info %s", info)
+            return False
+        try:
+            from firebase_admin import db
+
+            ref = db.reference(STREAM_PATH, app=self._app)
+            ref.update(info)
+            return True
+        except Exception as exc:
+            logger.warning("Failed to update stream info: %s", exc)
+            return False
+
+    def update_stage_status(self, stage_key: str, stage_data: Dict[str, Any]) -> bool:
+        """Update diagnostic metrics for a specific pipeline stage (stage1, stage2, or stage3)."""
+        if not self.enabled:
+            logger.info("Firebase no-op: would update stage %s: %s", stage_key, stage_data)
+            return False
+        try:
+            from firebase_admin import db
+
+            path = f"{STAGES_PATH}/{stage_key}"
+            ref = db.reference(path, app=self._app)
+            ref.update(stage_data)
+            return True
+        except Exception as exc:
+            logger.warning("Failed to update stage status for %s: %s", stage_key, exc)
+            return False
+
+    # ------------------------------------------------------------------
+    # Daily Logging Methods
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _get_default_date_str() -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+    def update_daily_summary(self, summary: Dict[str, Any], date_str: Optional[str] = None) -> bool:
+        """Write or update daily KPI summary under /daily_logs/{date}/summary."""
+        date_key = date_str or self._get_default_date_str()
+        if not self.enabled:
+            logger.info("Firebase no-op: would update daily summary [%s]: %s", date_key, summary)
+            return False
+        try:
+            from firebase_admin import db
+
+            path = f"{DAILY_LOGS_PATH}/{date_key}/summary"
+            ref = db.reference(path, app=self._app)
+            ref.update(summary)
+            return True
+        except Exception as exc:
+            logger.warning("Failed to update daily summary for %s: %s", date_key, exc)
+            return False
+
+    def update_hourly_activity(
+        self,
+        hour_str: str,
+        activity: Dict[str, Any],
+        date_str: Optional[str] = None,
+    ) -> bool:
+        """Update hourly flock activity and anomaly aggregates under /daily_logs/{date}/hourly_activity/{hour}."""
+        date_key = date_str or self._get_default_date_str()
+        if not self.enabled:
+            logger.info("Firebase no-op: would update hourly [%s/%s]: %s", date_key, hour_str, activity)
+            return False
+        try:
+            from firebase_admin import db
+
+            path = f"{DAILY_LOGS_PATH}/{date_key}/hourly_activity/{hour_str}"
+            ref = db.reference(path, app=self._app)
+            ref.update(activity)
+            return True
+        except Exception as exc:
+            logger.warning("Failed to update hourly activity for %s hour %s: %s", date_key, hour_str, exc)
+            return False
+
+    def log_daily_incident(
+        self,
+        incident: Dict[str, Any],
+        date_str: Optional[str] = None,
+    ) -> bool:
+        """Push a detailed anomaly incident record under /daily_logs/{date}/incidents."""
+        date_key = date_str or self._get_default_date_str()
+        if not self.enabled:
+            logger.info("Firebase no-op: would log daily incident [%s]: %s", date_key, incident)
+            return False
+        try:
+            from firebase_admin import db
+
+            path = f"{DAILY_LOGS_PATH}/{date_key}/incidents"
+            ref = db.reference(path, app=self._app)
+            ref.push(incident)
+            return True
+        except Exception as exc:
+            logger.warning("Failed to log daily incident for %s: %s", date_key, exc)
+            return False
+
+    # ------------------------------------------------------------------
+    # Alerts & Anomaly Events
+    # ------------------------------------------------------------------
+    def push_anomaly_event(self, event: Dict[str, Any]) -> bool:
+        """Append one anomaly event under /anomalies/events."""
+        if not self.enabled:
+            logger.info("Firebase no-op: would push anomaly event %s", event)
+            return False
+        try:
+            from firebase_admin import db
+
+            ref = db.reference(EVENTS_PATH, app=self._app)
+            ref.push(event)
+            return True
+        except Exception as exc:
+            logger.warning("Failed to push anomaly event: %s", exc)
+            return False
+
     def send_alert(
         self,
         title: str,
@@ -154,12 +251,7 @@ class FirebaseClient:
         topic: Optional[str] = None,
         token: Optional[str] = None,
     ) -> bool:
-        """Send an FCM push notification to a topic or a device token.
-
-        Exactly one of ``topic`` or ``token`` should be given. The mobile
-        app subscribes to the "anomalies" topic by default. Returns True
-        when the message was sent, False in no-op mode or on failure.
-        """
+        """Send an FCM push notification to a topic or device token."""
         if not self.enabled:
             logger.info(
                 "Firebase no-op: would send alert %r to topic=%s token=%s",
@@ -186,4 +278,11 @@ class FirebaseClient:
             return False
 
 
-__all__ = ["FirebaseClient", "STATUS_PATH", "EVENTS_PATH"]
+__all__ = [
+    "FirebaseClient",
+    "STATUS_PATH",
+    "EVENTS_PATH",
+    "STREAM_PATH",
+    "STAGES_PATH",
+    "DAILY_LOGS_PATH",
+]

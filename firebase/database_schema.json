@@ -1,1 +1,115 @@
-{}
+{
+  "status": {
+    "current": {
+      "flock_count": 34,
+      "anomaly_score": 0.0142,
+      "anomaly_threshold": 0.0185,
+      "status": "NORMAL",
+      "active_tracks": 32,
+      "behavior_distribution": {
+        "ingestive_pct": 25.0,
+        "active_pct": 35.0,
+        "resting_pct": 40.0
+      },
+      "updated_at": 1731679200
+    }
+  },
+  "stream": {
+    "info": {
+      "is_online": true,
+      "camera_id": "cam_01",
+      "camera_name": "Barn 1 - Feeder Line",
+      "rtsp_url": "rtsp://farm.local:8554/live/barn1",
+      "hls_url": "https://farm.local:8888/live/barn1/index.m3u8",
+      "snapshot_url": "https://storage.googleapis.com/chicken-anomaly-bucket/snapshots/latest.jpg",
+      "updated_at": 1731679200
+    }
+  },
+  "stages": {
+    "stage1": {
+      "name": "Bird Detection & Tracking",
+      "model": "RT-DETRv2-S (PResNet-18)",
+      "tracker": "ByteTrack",
+      "fps": 28.5,
+      "latency_ms": 35.1,
+      "active_tracks": 32,
+      "status": "HEALTHY",
+      "updated_at": 1731679200
+    },
+    "stage2": {
+      "name": "Micro-Temporal Behavior Classification",
+      "model": "VideoMAE-Small",
+      "window_size": 16,
+      "throughput_clips_per_sec": 9.8,
+      "last_classified_count": 120,
+      "status": "HEALTHY",
+      "updated_at": 1731679200
+    },
+    "stage3": {
+      "name": "Macro-Temporal Anomaly Detection",
+      "model": "LSTM Autoencoder (Unsupervised)",
+      "cadence_sec": 1.0,
+      "threshold_percentile": 99,
+      "reconstruction_loss": 0.0142,
+      "threshold": 0.0185,
+      "status": "HEALTHY",
+      "updated_at": 1731679200
+    }
+  },
+  "daily_logs": {
+    "2026-11-15": {
+      "summary": {
+        "date": "2026-11-15",
+        "total_anomalies": 4,
+        "peak_anomaly_score": 0.0382,
+        "peak_time": "14:22:10",
+        "avg_flock_count": 33,
+        "behavior_breakdown": {
+          "ingestive_hours": 5.2,
+          "active_hours": 6.8,
+          "resting_hours": 12.0
+        },
+        "updated_at": 1731679200
+      },
+      "hourly_activity": {
+        "08": {
+          "hour": 8,
+          "anomaly_count": 0,
+          "avg_score": 0.0091,
+          "active_pct": 40.0
+        },
+        "14": {
+          "hour": 14,
+          "anomaly_count": 2,
+          "avg_score": 0.0285,
+          "active_pct": 18.0
+        }
+      },
+      "incidents": {
+        "inc_001": {
+          "incident_id": "inc_001",
+          "timestamp": 1731651730,
+          "time_str": "14:22:10",
+          "track_id": 14,
+          "severity": "CRITICAL",
+          "anomaly_score": 0.0382,
+          "duration_sec": 48,
+          "primary_cue": "Prolonged Stillness (Lethargy)",
+          "snapshot_url": "https://storage.googleapis.com/chicken-anomaly-bucket/incidents/inc_001.jpg"
+        }
+      }
+    }
+  },
+  "anomalies": {
+    "events": {
+      "event_001": {
+        "track_id": 14,
+        "score": 0.0382,
+        "threshold": 0.0185,
+        "timestamp": 1731651730,
+        "start_frame": 120,
+        "end_frame": 151
+      }
+    }
+  }
+}
