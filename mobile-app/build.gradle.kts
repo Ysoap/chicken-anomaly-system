@@ -4,13 +4,13 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath("com.android.tools.build:gradle:8.1.4")
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.10")
-        classpath("com.google.gms:google-services:4.4.0")
+        classpath("com.android.tools.build:gradle:9.3.0")
+        classpath("org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.2.10")
+        classpath("com.google.gms:google-services:4.4.2")
     }
 }
 
 plugins {
-    id("com.android.application") version "8.1.4" apply false
-    id("org.jetbrains.kotlin.android") version "1.9.10" apply false
+    id("com.android.application") version "9.3.0" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.10" apply false
 }
