@@ -1,0 +1,4 @@
+# MediaMTX minimal untuk PBL ayam.
+# OBS push RTMP ke sini, MediaMTX menerbitkan ulang sebagai RTSP.
+paths:
+  live:

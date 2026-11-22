@@ -11,6 +11,9 @@ Lag beberapa detik masih oke — yang penting jalan dan labelnya benar.
 > Stage 3 (LSTM-AE v2) SUDAH di-merge ke branch ini dan disambungin
 > ke demo (opsional, PROVISIONAL) — lihat bagian 6.
 
+> Setup laptop B langkah-demi-langkah (1 folder per step, 7 step):
+> lihat folder `setup/laptop-b/` di cabang `setup/laptop-b-demo`.
+
 ## 1. Syarat laptop
 
 | Butuh | Keterangan |
