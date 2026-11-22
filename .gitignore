@@ -55,3 +55,5 @@ Thumbs.db
 .env
 *.key
 *.pem
+# Demo live (output lokal, jangan commit)
+live_demo_output.mp4
