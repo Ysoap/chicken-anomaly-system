@@ -966,7 +966,13 @@ langsung di Stage 3. Angka demo yang jujur sekarang: test-set
 86,31%) / 90,50% (klip test); lapangan miring HELD-OUT 62,84% (video
 075 fine-tune — ukuran generalisasi yang valid, coverage 7%, n=479);
 lapangan miring 75,81% (video 080 fine-tune — TERKONTAMINASI data
-latih, bukan ukuran generalisasi).
+latih, bukan ukuran generalisasi). Video kandang sesi 1 (21–22 Nov,
+TANPA GT): distribusi prediksi saja, BUKAN akurasi — top-view
+INGESTIVE 60,0% / ACTIVE 14,3% / RESTING 25,7% (5.939 klip),
+side-view INGESTIVE 61,3% / ACTIVE 12,8% / RESTING 25,9% (17.254
+klip); over-prediksi INGESTIVE yang terbukti di 075 muncul lagi di
+kedua angle, jadi angka ini tidak boleh dibaca sebagai perilaku ayam
+yang sebenarnya.
 
 ### Uji video 091 dengan model fine-tune — SELESAI 17 Nov 2026 (VM, CPU)
 
@@ -1154,6 +1160,117 @@ drinker. File: `results/infer_bigbroiler075_finetune/`
   kalibrasi sebelum aturan durasi dijalankan (durasi INGESTIVE akan
   jauh kehitung lebih di video baru dan sebagian besarnya salah).
 
+## Uji video kandang sesi 1 (video asli user) — SELESAI 22 Nov 2026 (VM, CPU)
+
+**Video kandang ASLI user (Blitar), folder "1" di Drive** (id
+`1GeHFRFW3i_b-oOP1MzCwD-QXkCaPVH-I`), 2 kamera direkam BARENGAN
+(top-view + side-view, area yang sama). **TIDAK ADA ground truth —
+jadi TIDAK ADA perbandingan GT.** Yang dilaporkan: distribusi
+prediksi per kelas + verifikasi visual. Video mentah dan versi
+pipeline-ready TIDAK di-commit (hanya script, JSON hasil, dan video
+berlabel via LFS, seperti run 091/080/075).
+
+- **Sumber:** `Topview1.mp4` (file id
+  `1THgrfDR5tXkzDBne2fi9wzIKoBFmT0kS`) — h264, 1920×1080, VFR
+  rata-rata ~25,7 fps, durasi 381,26 dtk (~6 mnt 21 dtk),
+  819.715.694 byte. `Sideview1.mp4` (file id
+  `1LKmiFJEQQu8vzLbR8tqMIecdKr9Mctdy`) — HEVC (H.265), 1920×1080,
+  ~29,9 fps, durasi 389,48 dtk (~6 mnt 29 dtk), 756.833.566 byte.
+  Durasi beda ~8,2 dtk — konsisten dengan rekaman simultan yang
+  start/stop manual beda beberapa detik. Versi pipeline-ready
+  1280×720 10 fps (`ffmpeg scale=1280:720,fps=10`): top-view 3.813
+  frame (304.750.234 byte), side-view 3.893 frame (420.720.999
+  byte). Unduhan dari Drive terverifikasi ukuran byte-per-byte;
+  convert top-view sempat terbunuh restart VM, diulang dan selesai.
+- **Tracking Stage 1** (threshold 0,6, filter statis 10 px):
+  top-view 3.813 frame, 77,5 menit (1,22 dtk/frame) — **157 ID
+  mentah → 110 ID** sesudah filter (47 dibuang), box 51.008 →
+  50.292. Side-view 3.893 frame, 79,5 menit (1,23 dtk/frame) —
+  **761 ID mentah → 519 ID** sesudah filter (242 dibuang), box
+  162.395 → 159.064. Side-view jauh lebih terfragmentasi (761 vs
+  157 ID mentah) — oklusi dari sudut miring bikin ID switch
+  berkali-kali; 35 track side-view ≥1.000 box, 93 track ≥500 box.
+- **FP statis: TIDAK ADA yang lolos di kedua angle** — beda dari
+  080 (silo drinker) dan 075 (drinker lonceng). Top-view: tersangka
+  ID 159/142/107/76 (gerak total kecil + durasi panjang, 189–709
+  box) + ID 9 (kotak raksasa 476×480, cuma 3 box) terverifikasi
+  visual frame 1200/2600/3200 — **semua ayam asli di tepi frame**,
+  sebagian di luar frame. Side-view: 93 tersangka (n≥100 box,
+  gerak pusat <120 px) — 21 dicek visual frame 1000/2000/3000:
+  **semua ayam asli** (ayam jauh di latar belakang, kotak kecil
+  35–90 px dan nyaris tidak bergerak dalam piksel karena jauh;
+  ayam di tepi frame; ID 284 ayam sangat dekat di tepi bawah).
+  Feeder kuning (Vermison) dan pipa drinker TIDAK PERNAH terdeteksi
+  sebagai ayam di kedua angle. Karena tidak ada FP, **tidak ada
+  klip yang dibuang manual** — `track_predictions_filtered.json`
+  identik dengan `track_predictions.json` di kedua angle.
+- **Inference** (model fine-tune `models_finetune`, stride 8,
+  margin 1,3): top-view **5.939 klip, 78 track terklasifikasi**
+  (dari 110 track terfilter; 32 track terlalu terfragmentasi untuk
+  jendela 16 frame). Side-view **17.254 klip, 348 track
+  terklasifikasi** (dari 519 track; hitung jendela dari tracks
+  memprediksi 17.558 — aktual 17.254). Side-view 2,9× klip
+  top-view.
+- **Distribusi prediksi (BUKAN akurasi):** top-view INGESTIVE
+  3.561 (**60,0%**) / ACTIVE 849 (14,3%) / RESTING 1.529 (25,7%);
+  side-view INGESTIVE 10.572 (**61,3%**) / ACTIVE 2.205 (12,8%) /
+  RESTING 4.477 (25,9%). Mayoritas per track: top-view INGESTIVE
+  47 / ACTIVE 22 / RESTING 9; side-view INGESTIVE 229 / ACTIVE 76
+  / RESTING 43. Dua kamera independen sepakat — tapi INGAT: ini
+  distribusi PREDIKSI dari model yang sama, jadi kesepakatan dua
+  angle tidak membuktikan kebenarannya.
+- **Confidence:** top-view mean 0,933, median 0,993 (3.232 klip
+  ≥0,99; cuma 71 klip <0,5); side-view mean 0,937, median 0,994
+  (9.959 klip ≥0,99; 197 klip <0,5). Per label (top-view /
+  side-view): INGESTIVE 0,948 / 0,950; ACTIVE 0,905 / 0,896;
+  RESTING 0,911 / 0,925. Confidence tinggi BUKAN bukti benar — di
+  075, klip confidence ≥0,99 cuma 72,19% benar.
+- **Over-prediksi INGESTIVE berlanjut — ini temuan utamanya.** Di
+  075 (HELD-OUT) precision INGESTIVE cuma 12,87%; di kandang, ayam
+  berbaring berlabel INGESTIVE 1,00 terlihat langsung (top-view
+  frame 1900: ID 44/71; side-view baris belakang hampir semua
+  INGESTIVE 1,00). Jadi **angka 60–61% INGESTIVE TIDAK BOLEH
+  dibaca "ayam makan 60% waktu"** — sebagian besarnya kemungkinan
+  salah, dan Stage 3 WAJIB kalibrasi (ambang confidence per kelas /
+  prior) sebelum aturan durasi dijalankan.
+- **Verifikasi visual** (frame 600/1900/3200 kedua video berlabel):
+  kotak + label menempel di ayam yang benar; feeder kuning +
+  pipa drinker TANPA label di semua frame; ayam di feeder/drinker
+  berlabel INGESTIVE masuk akal (top-view ID 24 INGESTIVE 1,00 di
+  drinker; side-view ID 490 INGESTIVE 1,00 kepala di feeder).
+  Sebaliknya ayam di drinker kadang berlabel ACTIVE 1,00
+  (side-view frame 600: ID 124) — contoh lain kenapa label mentah
+  tidak bisa langsung dipakai Stage 3.
+- **Jalan:** tracking top-view ~77,5 menit + side-view ~79,5
+  menit; inference top-view ~4,5 jam (5.939 klip, ~0,36 klip/dtk)
+  + side-view ~13,5 jam (17.254 klip, ~0,36 klip/dtk); render
+  top-view ~1 menit (3.813 frame, 50.292 kotak) + side-view ~2
+  menit (3.893 frame, 159.064 kotak). Total wall-clock 21 Nov
+  05:40 → 22 Nov 03:02 UTC (~21,5 jam). **VM restart 7× selama
+  run kandang** (1× saat inference top-view, 6× saat inference
+  side-view — plus 1× saat convert top-view); resume dari
+  `clip_results.jsonl` bekerja semua — tidak ada klip hilang /
+  duplikat (16.160 klip terselamatkan saat restart terakhir,
+  lanjut sampai 17.254).
+- **File:** `results/infer_kandang_sesi1_topview/` dan
+  `results/infer_kandang_sesi1_sideview/` (masing-masing
+  `track_predictions.json`, `track_predictions_filtered.json`,
+  `clip_results.jsonl`, `tracks_kandang_*.json` +
+  `.filtered.json` + `.filtered_nofp.json`, script run + monitor,
+  video berlabel via LFS — top-view
+  `kandang_sesi1_topview_annotated_filtered.mp4` 284.725.422 byte,
+  side-view `kandang_sesi1_sideview_annotated_filtered.mp4`
+  564.678.454 byte, keduanya 1280×720 @10 fps).
+- **Kesimpulan:** pipeline jalan end-to-end di video kandang asli
+  dua kamera; deteksi + tracking bekerja (tidak ada FP peralatan
+  yang lolos di kedua angle). Yang BISA disimpulkan: (1) sistem
+  jalan di kandang nyata; (2) ayam terdeteksi + terklasifikasi di
+  kedua angle; (3) kalibrasi WAJIB sebelum aturan durasi Stage 3.
+  Yang TIDAK BISA disimpulkan tanpa GT: akurasi model di kandang
+  ini, dan berapa lama ayam benar-benar makan / istirahat / aktif.
+  Klip 1–7 dan folder "2" di Drive TIDAK disentuh (sesuai perintah
+  user: proses folder "1" dulu).
+
 ## Yang belum dikerjakan
 
 - **Fine-tuning VideoMAE** — SELESAI 11 Nov 00:15 WIB (10 epoch,
@@ -1180,7 +1297,11 @@ drinker. File: `results/infer_bigbroiler075_finetune/`
   drinker ID 33+112: akurasi GT 62,84% (301/479, coverage cuma 7,0%),
   INGESTIVE recall 92,86% tapi precision 12,87% — over-prediksi
   INGESTIVE berlanjut; penyelarasan frame TERVERIFIKASI — lihat di
-  atas).
+  atas). **Uji video kandang sesi 1 (video asli user, TANPA GT)
+  SELESAI 22 Nov** (top-view 5.939 klip, 78 track + side-view
+  17.254 klip, 348 track — distribusi prediksi saja, INGESTIVE
+  60,0% / 61,3%, TIDAK ADA FP peralatan yang lolos di kedua angle;
+  over-prediksi INGESTIVE berlanjut — lihat di atas).
 - **Uji `inference.py` end-to-end di video sample** — SELESAI 11 Nov
   (lihat di atas: 120 klip, 43 track, video berlabel
   `results/fCam16_annotated.mp4`); **stitching fragmen track** —
