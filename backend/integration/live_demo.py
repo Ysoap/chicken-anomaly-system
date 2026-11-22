@@ -11,7 +11,23 @@ Script ini TIDAK menulis ulang logika model — yang dipakai ulang:
 - Stage 2: ``videomae_utils.load_model`` + ``preprocess_frames`` dan
   ``infer_video_batched.predict_batch`` (VideoMAE fine-tune v2) +
   ``clip_builder.square_crop`` (crop persegi margin 1,3).
+- Stage 3 (OPSIONAL): ``inference.Stage3Scorer`` + ``diagnose``
+  (LSTM-AE v2 + aturan diagnosis) — checkpoint
+  ``stage3_lstm_ae.pt`` (DI LUAR repo, unduh dari Drive).
+  Tiap track dinilai per buffer 30 detik; status
+  SEHAT / DICURIGAI / SAKIT tampil di bawah label perilaku.
+  Kalau checkpoint tidak ada, demo tetap jalan dengan label
+  perilaku saja (Stage 3 tidak pernah jadi syarat jalan).
 - Warna label: ``render_annotated_video.CLASS_COLORS``.
+
+JUJUR SOAL STAGE 3 (baca sebelum percaya statusnya):
+- Ambang diagnosis PROVISIONAL — belum tervalidasi pada ayam sakit
+  beneran, karena TIDAK ADA label sakit/sehat di data apa pun.
+- Aturan diagnosis sering bunyi pada ayam sehat: di 1.218 buffer
+  normal 30 detik, HUDDLING 18,6% dan LETHARGY 27,8%.
+- LSTM tidak bisa menangkap ayam yang berhenti bergerak (blind
+  spot stillness: ayam beku cuma 3/500 ketangkap di tes).
+- Jadi status di jendela adalah "dugaan sementara", bukan vonis.
 
 Yang BARU di sini cuma orkestrasi live-nya: sampling hemat CPU,
 buffer klip 16 frame per track, throttle klasifikasi, tahan lag
@@ -31,6 +47,11 @@ kandang 24/7.
     # File video lokal (tes tanpa OBS/MediaMTX):
     python backend/integration/live_demo.py --source /path/ke/video.mp4 \\
         --no-display --out /tmp/demo.mp4 --max-frames 120
+    # Dengan Stage 3 (butuh checkpoint stage3_lstm_ae.pt):
+    python backend/integration/live_demo.py --source /path/ke/video.mp4 \\
+        --stage3-checkpoint /path/ke/stage3_lstm_ae.pt
+    # Tanpa Stage 3 (hanya label perilaku):
+    python backend/integration/live_demo.py --no-stage3
     # Berhenti: tekan 'q' di jendela live, atau Ctrl+C.
 """
 
@@ -39,6 +60,7 @@ import os
 import sys
 import time
 from collections import Counter, deque
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -63,6 +85,18 @@ FALLBACK_COLORS = {
 }
 DEFAULT_COLOR = (255, 255, 255)  # putih: belum ada label / statis
 
+# --- Stage 3 (opsional) ---
+STAGE3_VM_DEFAULT = os.path.expanduser(
+    "~/workspace/pbl-ayam-obs-rtsp/stage3_v2_training/checkpoint/"
+    "stage3_lstm_ae.pt")
+STAGE3_BUFFER_SECONDS = 30.0     # panjang buffer diagnosis (detik)
+HEALTH_LABELS = ("sehat", "dicurigai", "sakit")
+HEALTH_COLORS = {                # warna BGR status kesehatan
+    "sehat": (0, 200, 0),        # hijau
+    "dicurigai": (0, 215, 255),  # kuning
+    "sakit": (0, 0, 255),        # merah
+}
+
 
 # ---------------------------------------------------------------------------
 # State per track (murni Python — bisa dites tanpa model)
@@ -81,6 +115,27 @@ class TrackState:
         self.confidence = None
         self.last_classified = 0.0   # detik (monotonic)
         self.static = False
+        # --- Stage 3 (opsional): rekaman per-frame + status kesehatan ---
+        self.records = deque(maxlen=240)  # dict frame/track_id/x/y/w/h/behavior
+        self.health = None       # None | "sehat" | "dicurigai" | "sakit"
+        self.health_cause = None  # None | HUDDLING/LETHARGY/PECKING_OUTBREAK/PANIC
+        self.health_score = None  # mean reconstruction error buffer terakhir
+        self.health_causes = []   # penyebab tiap buffer, kronologis (maks 6)
+        self.buffer_start = None  # read_idx awal buffer 30 detik berjalan
+
+    def add_record(self, frame_idx, bbox, behavior):
+        """Simpan satu observasi untuk Stage 3: nomor frame BACA (bukan
+        frame proses) + bbox + label perilaku saat itu (boleh None).
+        Nomor frame baca dipakai supaya interpolasi feature_extractor
+        merekonstruksi gerak per-frame seperti data latih (10 fps);
+        kalau pakai nomor frame proses, kecepatan per-langkah jadi ~5x
+        lebih besar dan skor anomali tidak lagi sebanding ambang latih."""
+        x1, y1, x2, y2 = (float(v) for v in bbox)
+        self.records.append({
+            "frame": int(frame_idx), "track_id": self.track_id,
+            "x": x1, "y": y1, "w": x2 - x1, "h": y2 - y1,
+            "behavior": behavior,
+        })
 
     def add_frame(self, crop, center):
         """Tambah satu frame proses. Crop harus dari frame proses
@@ -134,32 +189,223 @@ def pick_track_to_classify(states, now, track_reclassify_s):
     return min(ready, key=lambda s: s.last_classified)
 
 
+# ---------------------------------------------------------------------------
+# Stage 3 (opsional): status sehat / dicurigai / sakit — PROVISIONAL
+# ---------------------------------------------------------------------------
+def majority_behavior(behaviors):
+    """Label Stage 2 yang paling sering muncul (abaikan None).
+    Kembalikan None kalau tidak ada label sama sekali."""
+    counts = Counter(b for b in behaviors if b is not None)
+    if not counts:
+        return None
+    return counts.most_common(1)[0][0]
+
+
+def resolve_stage3(args, repo_root):
+    """Tentukan checkpoint Stage 3 yang dipakai (atau nonaktifkan).
+
+    Urutan cari: --stage3-checkpoint > env STAGE3_CHECKPOINT >
+    backend/stage3_anomaly/models/stage3_lstm_ae.pt (di repo) >
+    default VM. Kembalikan (path_atau_None, aktif, alasan).
+    Stage 3 TIDAK PERNAH menghentikan demo: kalau checkpoint tidak
+    ketemu, demo tetap jalan dengan label perilaku saja.
+    """
+    if getattr(args, "no_stage3", False):
+        return None, False, "dimatikan (--no-stage3)"
+    explicit = []
+    if getattr(args, "stage3_checkpoint", None):
+        explicit.append(("argumen --stage3-checkpoint",
+                         args.stage3_checkpoint))
+    env_path = os.environ.get("STAGE3_CHECKPOINT")
+    if env_path:
+        explicit.append(("env STAGE3_CHECKPOINT", env_path))
+    # Path yang disebut eksplisit tapi tidak ada = kemungkinan salah
+    # ketik: laporkan, jangan diam-diam pakai checkpoint lain.
+    for label, path in explicit:
+        if not os.path.exists(path):
+            return None, False, "%s tidak ditemukan: %s" % (label, path)
+    candidates = list(explicit)
+    candidates.append(("repo backend/stage3_anomaly/models/"
+                       "stage3_lstm_ae.pt",
+                       os.path.join(repo_root, "backend", "stage3_anomaly",
+                                    "models", "stage3_lstm_ae.pt")))
+    candidates.append(("default VM", STAGE3_VM_DEFAULT))
+    for label, path in candidates:
+        if path and os.path.exists(path):
+            return path, True, label
+    tried = ", ".join(p for _, p in candidates if p)
+    return None, False, ("checkpoint tidak ditemukan "
+                         "(dicari di: %s)" % tried)
+
+
+def densify_records(records, start_frame, end_frame, max_gap=30):
+    """Rapatkan catatan ke tiap frame baca (interpolasi linear).
+
+    Live demo cuma punya bbox tiap N frame baca (detect-every), tapi
+    feature_extractor menghitung jarak tetangga HANYA dari frame yang
+    teramati — frame yang tidak teramati dianggap "tidak ada ayam
+    lain" (nn_distance=1,0) sehingga skor anomali meledak (~10
+    padahal normalnya ~0,05 di video 091). Dengan merapatkan dulu,
+    tetangga dihitung di tiap frame seperti data latih (10 fps penuh).
+    Gap observasi > max_gap TIDAK diinterpolasi (biar extractor
+    memisah segmen seperti biasa). Behavior dibawa maju (carry forward).
+    """
+    by_track = {}
+    for r in records:
+        by_track.setdefault(r["track_id"], []).append(r)
+    dense = []
+    for tid, recs in by_track.items():
+        recs = sorted((r for r in recs
+                       if start_frame <= r["frame"] < end_frame),
+                      key=lambda r: r["frame"])
+        if not recs:
+            continue
+        runs = [[recs[0]]]
+        for prev, cur in zip(recs, recs[1:]):
+            if cur["frame"] - prev["frame"] > max_gap:
+                runs.append([cur])
+            else:
+                runs[-1].append(cur)
+        for run in runs:
+            for a, b in zip(run, run[1:]):
+                f0, f1 = a["frame"], b["frame"]
+                for f in range(f0, f1):
+                    t = (f - f0) / max(f1 - f0, 1)
+                    dense.append({
+                        "frame": f, "track_id": tid,
+                        "x": a["x"] + t * (b["x"] - a["x"]),
+                        "y": a["y"] + t * (b["y"] - a["y"]),
+                        "w": a["w"] + t * (b["w"] - a["w"]),
+                        "h": a["h"] + t * (b["h"] - a["h"]),
+                        "behavior": a["behavior"],
+                    })
+            dense.append(dict(run[-1]))
+    dense.sort(key=lambda r: (r["frame"], str(r["track_id"])))
+    return dense
+
+
+def finalize_health_buffer(st, scorer, stage3, frame_size, buffer_frames,
+                           min_records, now_frame, all_records=None):
+    """Nilai satu buffer 30 detik satu track dengan Stage 3.
+
+    ``scorer``: Stage3Scorer (punya .window/.threshold/.score_sequences).
+    ``stage3``: namespace berisi extract_sequences, diagnose_buffer,
+    health_status (dari backend/stage3_anomaly). Dipakai supaya fungsi
+    ini bisa dites dengan scorer palsu tanpa memuat model.
+    ``all_records``: catatan SEMUA track (bukan cuma track ini) —
+    dipakai supaya jarak tetangga/kepadatan dihitung benar; kalau
+    None, cuma catatan track ini yang dipakai (fitur tetangga jadi
+    1,0/0,0 dan skor tidak lagi sebanding ambang latih).
+
+    Aturan anomali buffer (adaptasi live, BUKAN aturan Stage 3 sendiri):
+    buffer dianggap anomali kalau RATA-RATA skor window-nya melewati
+    ambang — rata-rata dipakai supaya satu window liar tidak langsung
+    menaikkan "dicurigai". Kembalikan ringkasan dict kalau buffer
+    berhasil dinilai, None kalau data kurang (buffer diulang dari awal).
+    """
+    if st.buffer_start is None:
+        st.buffer_start = now_frame
+        return None
+    end_frame = st.buffer_start + buffer_frames
+    pool = list(all_records) if all_records is not None else list(st.records)
+    own_recs = [r for r in pool
+                if r["track_id"] == st.track_id
+                and st.buffer_start <= r["frame"] < end_frame]
+    if len(own_recs) < min_records:
+        st.buffer_start = now_frame   # data kurang -> mulai buffer baru
+        return None
+    # Rapatkan semua track ke tiap frame (lihat densify_records) supaya
+    # jarak tetangga/kepadatan dihitung seperti data latih.
+    dense = densify_records(pool, st.buffer_start, end_frame)
+    sequences, meta = stage3.extract_sequences(
+        dense, window=scorer.window,
+        stride=max(1, scorer.window // 2), frame_size=frame_size)
+    idx = [i for i, w in enumerate(meta["windows"])
+           if w["track_id"] == st.track_id]
+    if not idx:
+        st.buffer_start = now_frame
+        return None
+    own = sequences[idx]
+    scored = scorer.score_sequences(own)
+    scores = [s["score"] for s in scored]
+    mean_score = float(sum(scores) / len(scores))
+    is_anomaly = mean_score > scorer.threshold
+    behaviors = []
+    for i in idx:
+        w = meta["windows"][i]
+        in_window = [r["behavior"] for r in dense
+                     if w["start_frame"] <= r["frame"] <= w["end_frame"]]
+        behaviors.append(majority_behavior(in_window))
+    diag = stage3.diagnose_buffer(
+        [own[j] for j in range(own.shape[0])],
+        behaviors, is_anomaly, track_id=st.track_id)
+    st.health_causes.append(diag["cause"])
+    st.health_causes = st.health_causes[-6:]
+    st.health = stage3.health_status(st.health_causes)
+    st.health_cause = diag["cause"]
+    st.health_score = mean_score
+    st.buffer_start = end_frame
+    return {
+        "track_id": st.track_id,
+        "mean_score": mean_score,
+        "threshold": float(scorer.threshold),
+        "is_anomaly": bool(is_anomaly),
+        "cause": diag["cause"],
+        "health": st.health,
+        "n_windows": int(own.shape[0]),
+    }
+
+
+def health_counts(states):
+    """Hitung berapa track di tiap status kesehatan (yang sudah dinilai)."""
+    counts = Counter()
+    for st in states.values():
+        if st.health in HEALTH_LABELS:
+            counts[st.health] += 1
+    return counts
+
+
 def draw_tracks(frame, tracked, states, colors):
     """Gambar kotak + 'ID n LABEL conf' di frame (BGR).
 
     ``tracked``: list dict {track_id, bbox}. ``states``: dict
     track_id -> TrackState. Track belum berlabel / statis digambar putih.
+    Kalau track sudah dinilai Stage 3, tambah baris ke-2 di bawah label
+    perilaku: status kesehatan + penyebab + "(PROV)".
     """
     for t in tracked:
         tid = t["track_id"]
         x1, y1, x2, y2 = (int(round(v)) for v in t["bbox"])
         st = states.get(tid)
+        lines = []
         if st is not None and st.static:
-            color, text = DEFAULT_COLOR, f"ID {tid} (statis)"
+            lines.append((f"ID {tid} (statis)", DEFAULT_COLOR))
         elif st is not None and st.label:
-            color = colors.get(st.label, DEFAULT_COLOR)
-            text = f"ID {tid} {st.label} {st.confidence:.2f}"
+            lines.append((f"ID {tid} {st.label} {st.confidence:.2f}",
+                          colors.get(st.label, DEFAULT_COLOR)))
         else:
-            color, text = DEFAULT_COLOR, f"ID {tid}"
-        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-        (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX,
-                                      0.6, 2)
-        ty = max(y1 - 8, th + 4)
-        cv2.rectangle(frame, (x1, ty - th - 4), (x1 + tw + 4, ty + 2),
-                      color, -1)
-        cv2.putText(frame, text, (x1 + 2, ty - 2),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2,
-                    cv2.LINE_AA)
+            lines.append((f"ID {tid}", DEFAULT_COLOR))
+        # Baris ke-2 (Stage 3, kalau sudah dinilai): status kesehatan.
+        # "(PROV)" selalu ditulis — ambang diagnosis belum tervalidasi
+        # pada ayam sakit beneran (tidak ada label sakit di data apa pun).
+        if st is not None and st.health in HEALTH_LABELS:
+            cause = f" · {st.health_cause}" if st.health_cause else ""
+            lines.append((f"{st.health.upper()}{cause} (PROV)",
+                          HEALTH_COLORS[st.health]))
+        cv2.rectangle(frame, (x1, y1), (x2, y2), lines[0][1], 2)
+        (_, th), _ = cv2.getTextSize(lines[0][0], cv2.FONT_HERSHEY_SIMPLEX,
+                                     0.6, 2)
+        line_h = th + 8
+        base_y = max(y1 - 8, line_h * len(lines))
+        for i, (text, color) in enumerate(lines):
+            ty = base_y - i * line_h
+            (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX,
+                                          0.6, 2)
+            cv2.rectangle(frame, (x1, ty - th - 4), (x1 + tw + 4, ty + 2),
+                          color, -1)
+            cv2.putText(frame, text, (x1 + 2, ty - 2),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2,
+                        cv2.LINE_AA)
     return frame
 
 
@@ -207,6 +453,18 @@ def build_parser():
                     help="Folder model VideoMAE fine-tune v2. Default: "
                          "backend/stage2_behavior/models_finetune "
                          "(relatif terhadap repo).")
+    ap.add_argument("--stage3-checkpoint", default=None,
+                    help="File stage3_lstm_ae.pt (LSTM-AE v2). Kalau tidak "
+                         "diisi, dicari di env STAGE3_CHECKPOINT, lalu "
+                         "backend/stage3_anomaly/models/stage3_lstm_ae.pt, "
+                         "lalu default VM. Kalau tidak ketemu, Stage 3 "
+                         "nonaktif dan demo tetap jalan.")
+    ap.add_argument("--no-stage3", action="store_true",
+                    help="Matikan Stage 3 (hanya label perilaku).")
+    ap.add_argument("--stage3-buffer-s", type=float,
+                    default=STAGE3_BUFFER_SECONDS,
+                    help="Panjang buffer diagnosis Stage 3 (detik, "
+                         "default: %(default)s).")
     ap.add_argument("--thresh", type=float, default=0.6,
                     help="Threshold skor deteksi masuk tracker.")
     ap.add_argument("--track-buffer", type=int, default=30,
@@ -264,6 +522,10 @@ def resolve_paths(args):
 def main(argv=None):
     args = build_parser().parse_args(argv)
     args = resolve_paths(args)
+    here = os.path.dirname(os.path.abspath(__file__))
+    repo_root = os.path.dirname(os.path.dirname(here))
+    stage3_path, stage3_wanted, stage3_reason = resolve_stage3(
+        args, repo_root)
 
     for label, path in (("bobot ChickenDet", args.detector_weights),
                         ("repo RT-DETRv2", args.rtdetr_repo),
@@ -294,6 +556,40 @@ def main(argv=None):
         from render_annotated_video import CLASS_COLORS  # noqa: E402
     except Exception:
         CLASS_COLORS = FALLBACK_COLORS
+
+    # --- Stage 3 (opsional): LSTM-AE v2 + diagnosis PROVISIONAL. ---
+    # stage3_dir disisipkan PALING DEPAN supaya `import inference`
+    # mengambil backend/stage3_anomaly/inference.py (bukan
+    # backend/stage2_behavior/inference.py). Modul lain di proses ini
+    # tidak ada yang mengimpor nama `inference`/`train`/`model` polos.
+    scorer = None
+    stage3 = None
+    if stage3_wanted:
+        try:
+            stage3_dir = os.path.join(repo_root, "backend", "stage3_anomaly")
+            sys.path.insert(0, stage3_dir)
+            from inference import Stage3Scorer  # noqa: E402
+            from diagnose import diagnose_buffer, health_status  # noqa: E402
+            from feature_extractor import extract_sequences  # noqa: E402
+            scorer = Stage3Scorer(stage3_path, device="cpu")
+            stage3 = SimpleNamespace(
+                extract_sequences=extract_sequences,
+                diagnose_buffer=diagnose_buffer,
+                health_status=health_status)
+            print(f"Stage 3 AKTIF ({stage3_reason}): {stage3_path}")
+            print(f"  LSTM-AE v2, ambang {scorer.threshold:.4f} "
+                  f"(mu+3sigma, window {scorer.window}); "
+                  f"buffer {args.stage3_buffer_s:.0f} detik.")
+            print("  Status sehat/dicurigai/sakit = PROVISIONAL: ambang "
+                  "diagnosis belum tervalidasi pada ayam sakit beneran.")
+        except Exception as e:  # Stage 3 tidak boleh mematikan demo.
+            print(f"PERINGATAN: Stage 3 gagal dimuat ({e}) — "
+                  "demo lanjut tanpa Stage 3.")
+            scorer = None
+            stage3 = None
+    else:
+        print(f"Stage 3 NONAKTIF: {stage3_reason}.")
+        print("  Demo tetap jalan dengan label perilaku saja.")
 
     # Pakai path model dari argumen (track_video.py hardcode path VM-nya).
     tv.BEST = args.detector_weights
@@ -419,6 +715,7 @@ def main(argv=None):
                 cy = (t["bbox"][1] + t["bbox"][3]) / 2.0
                 st.add_frame(crop, (cx, cy))
                 st.update_static(args.min_displacement)
+                st.add_record(read_idx, t["bbox"], st.label)
             for tid, st in states.items():
                 if tid not in cur_ids:
                     st.reset_window()   # sempat hilang -> jendela baru
@@ -441,6 +738,32 @@ def main(argv=None):
                     print(f"  klip #{n_clips}: ID {pick.track_id} -> "
                           f"{name} ({pick.confidence:.2f})", flush=True)
 
+            # --- Stage 3: nilai buffer 30 detik tiap track (kalau aktif) ---
+            if scorer is not None:
+                buffer_frames = int(round(args.stage3_buffer_s * src_fps))
+                min_records = max(
+                    16, buffer_frames // args.detect_every // 2)
+                all_records = [r for s in states.values()
+                               for r in s.records]
+                for tid in list(cur_ids):
+                    st = states[tid]
+                    if st.buffer_start is None:
+                        st.buffer_start = read_idx
+                        continue
+                    if read_idx - st.buffer_start >= buffer_frames:
+                        summary = finalize_health_buffer(
+                            st, scorer, stage3, (vw, vh), buffer_frames,
+                            min_records, read_idx, all_records)
+                        if summary is not None:
+                            cause = (f" ({summary['cause']})"
+                                     if summary["cause"] else "")
+                            print(f"  stage3: ID {summary['track_id']} "
+                                  f"buffer {args.stage3_buffer_s:.0f} dtk -> "
+                                  f"{summary['health']}{cause} "
+                                  f"skor {summary['mean_score']:.2f} "
+                                  f"(ambang {summary['threshold']:.2f}) "
+                                  "[PROVISIONAL]", flush=True)
+
             # --- Gambar + tampilkan + rekam ---
             annotated = draw_tracks(frame.copy(), cur, states, CLASS_COLORS)
             if writer is not None:
@@ -460,10 +783,16 @@ def main(argv=None):
             now = time.monotonic()
             if now - last_status >= args.status_every:
                 el = now - t_start
-                print(f"[{el:6.0f} dtk] baca {n_read / el:.1f} fps | "
-                      f"proses {max(proc_idx + 1, 1) / el:.2f} fps | "
-                      f"track aktif {len(cur_ids)} | klip {n_clips} | "
-                      f"label {dict(label_counts)}", flush=True)
+                status = (f"[{el:6.0f} dtk] baca {n_read / el:.1f} fps | "
+                          f"proses {max(proc_idx + 1, 1) / el:.2f} fps | "
+                          f"track aktif {len(cur_ids)} | klip {n_clips} | "
+                          f"label {dict(label_counts)}")
+                if scorer is not None:
+                    hc = health_counts(states)
+                    status += (f" | sehat {hc.get('sehat', 0)} "
+                               f"dicurigai {hc.get('dicurigai', 0)} "
+                               f"sakit {hc.get('sakit', 0)} [PROV]")
+                print(status, flush=True)
                 last_status = now
     except KeyboardInterrupt:
         print("\nBerhenti (Ctrl+C).")
@@ -478,6 +807,14 @@ def main(argv=None):
     print(f"\nRingkasan: {proc_idx + 1} frame diproses dalam {el:.0f} dtk "
           f"({max(proc_idx + 1, 1) / max(el, 1):.2f} fps proses), "
           f"{n_clips} klip diklasifikasi, label {dict(label_counts)}.")
+    if scorer is not None:
+        hc = health_counts(states)
+        print(f"Stage 3 (PROVISIONAL): sehat {hc.get('sehat', 0)} | "
+              f"dicurigai {hc.get('dicurigai', 0)} | "
+              f"sakit {hc.get('sakit', 0)} track.")
+        print("  Ingat: ambang diagnosis belum tervalidasi pada ayam "
+              "sakit beneran; aturan ini sering bunyi pada ayam sehat "
+              "(HUDDLING 18,6%, LETHARGY 27,8% di data normal).")
     if writer is not None:
         print(f"Video berlabel tersimpan: {args.out}")
     return 0

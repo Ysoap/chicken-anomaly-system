@@ -54,8 +54,9 @@ kalau ada yang aneh.
 | 2 | Klasifikasi perilaku | Nebak tiap ayam lagi ngapain: makan/minum, bergerak, atau istirahat | Otak |
 | 3 | Deteksi anomali | Dari pola perilaku dari waktu ke waktu, mutusin ayam itu sehat / dicurigai / sakit | Otak pengambil keputusan |
 
-Stage 1 dan 2 sudah jadi dan sudah diuji. Stage 3 masih dikerjakan
-di branch lain (`stage3/anomaly-setup`) — lihat bagian 6.4.
+Stage 1, 2, dan 3 sudah jadi dan sudah diuji. Stage 3 (LSTM-AE v2,
+ditulis Ysoap/Ellen) sudah di-merge ke branch ini (commit `574a626`)
+dan sudah disambungin ke demo live (`live_demo.py`) — lihat bagian 6.4.
 
 ### Tiga kelas perilaku
 
@@ -85,7 +86,8 @@ Video (1080p, 25/30 fps)
   → render_annotated_video.py
       → VIDEO BERLABEL (kotak + ID + label + confidence)
   → (opsional) compare_gt.py: bandingkan ke kunci jawaban → akurasi
-  → Stage 3 (belum jadi): aturan/pola durasi → sehat / dicurigai / sakit
+  → Stage 3 (live_demo.py, opsional): LSTM-AE + aturan diagnosis
+      → sehat / dicurigai / sakit (PROVISIONAL — lihat bagian 6.4)
 ```
 
 Aturan baca hasil: **label di video = prediksi model, bukan kebenaran.**
@@ -209,14 +211,15 @@ Stage 3.
 3. **AP objek kecil Stage 1 lemah** (0,4541) — ayam kecil/jauh sering
    kelewat atau salah.
 
-## 5. Setiap file code — 40 file `.py`
+## 5. Setiap file code — 49 file `.py`
 
-Repo ini punya **40 file `.py`** yang ter-track di Git (dulu 38,
-tambah 2 dari commit live demo `a211346`). Semuanya didokumentasikan
-di bawah ini, dikelompokkan per folder. Tiap file: 1–3 kalimat — file
-ini ngapain, masukannya apa, keluarannya apa, stage berapa.
+Repo ini punya **49 file `.py`** yang ter-track di Git (dulu 40,
+tambah 9 dari merge Stage 3 v2, commit `574a626`). Semuanya
+didokumentasikan di bawah ini, dikelompokkan per folder. Tiap file:
+1–3 kalimat — file ini ngapain, masukannya apa, keluarannya apa,
+stage berapa.
 
-Catatan: 12 file di antaranya masih **kosong (TODO)** — cuma satu baris
+Catatan: 9 file di antaranya masih **kosong (TODO)** — cuma satu baris
 komentar. Itu ditulis apa adanya, jangan dikira sudah jadi.
 
 ### 5.1 `backend/stage1_detection/` — Stage 1 (mata + ingatan)
@@ -437,7 +440,15 @@ diklasifikasi ulang tiap 5 detik, label lama tetap tampil), tahan lag
 (buffer capture 1 + skip frame), reconnect kalau stream putus (5×).
 Bukan realtime beneran: terukur di VM 0,24 frame/detik — jendela live
 jalan seperti slideshow lambat. Semua path model + URL RTSP + sampling
-bisa diubah via argumen CLI.
+bisa diubah via argumen CLI. **Stage 3 (opsional):** kalau checkpoint
+`stage3_lstm_ae.pt` tersedia (`--stage3-checkpoint`, atau
+`--no-stage3` buat matiin), tiap track dikumpulin gerakannya selama
+buffer 30 detik lalu dinilai LSTM-AE + aturan diagnosis → status
+SEHAT / DICURIGAI / SAKIT tampil di bawah label perilaku (ditandai
+PROVISIONAL). Supaya skornya sebanding ambang latih, catatan
+dirapatkan dulu ke tiap frame (`densify_records`) — tanpa ini skor
+anomali meledak (~10 padahal normalnya ~0,05). Kalau checkpoint tidak
+ada, demo tetap jalan dengan label perilaku saja.
 
 **27. `pipeline.py` — Kerangka orkestrator 3 stage (multi-threading).**
 Masih TODO semua: class `ChickenAnomalyPipeline` dengan 3 thread
@@ -463,24 +474,89 @@ Cuma satu baris komentar: "Firebase client". Belum ada isi.
 **31. `routes.py` — TODO, masih kosong.**
 Cuma satu baris komentar: "API routes". Belum ada isi.
 
-### 5.7 `backend/stage3_anomaly/` — Stage 3 (di branch ini masih stub)
+### 5.7 `backend/stage3_anomaly/` — Stage 3 (otak pengambil keputusan)
 
-Tiga file di branch ini **masih kosong (TODO)**. Implementasi LSTM-AE
-yang sebenarnya ada di branch lain: `stage3/anomaly-setup` (ditulis
-Ysoap/Ellen) — file-file di sana tidak didokumentasikan di sini.
+Modul LSTM-AE v2 (ditulis Ysoap/Ellen) — sudah di-merge ke branch ini
+dari `stage3/anomaly-setup` (commit `574a626`). Cara kerjanya: dari
+kotak + label tiap track, dihitung 12 fitur per frame, lalu LSTM
+autoencoder menilai seberapa "aneh" pola geraknya (reconstruction
+error). Kalau rata-rata skor satu buffer 30 detik melewati ambang
+μ+3σ = 2,268270, buffer itu anomali dan aturan diagnosis menebak
+penyebabnya (HUDDLING / LETHARGY / PECKING_OUTBREAK / PANIC).
+Status: sehat = tidak ada anomali; dicurigai = anomali di satu buffer;
+sakit = penyebab yang sama di 3 buffer berturut-turut. Semua ambang
+**PROVISIONAL** — belum tervalidasi pada ayam sakit beneran (tidak ada
+label sakit di data apa pun). Checkpoint `stage3_lstm_ae.pt` TIDAK ada
+di repo (unduh dari Drive, lihat bagian 6.4).
 
-**32. `train.py` — TODO, masih kosong.** Satu baris: "LSTM-AE training".
-**33. `feature_extractor.py` — TODO, masih kosong.** Satu baris: "12 custom features".
-**34. `inference.py` — TODO, masih kosong.** Satu baris: "LSTM-AE inference".
+**32. `model.py` — Otaknya Stage 3 (LSTM autoencoder).**
+Class `LSTMAutoencoder`: terima 12 fitur, tekan jadi 16 angka
+(latent), lalu kembangkan lagi. Masukan: sequence (32 langkah, 12
+fitur). Keluaran: `score()` = seberapa jauh hasil kembangan meleset
+dari aslinya (reconstruction error) — makin besar, makin aneh polanya.
+
+**33. `feature_extractor.py` — Penerjemah tracking jadi 12 fitur.**
+Ubah kotak + label tiap frame jadi sequence fitur: kecepatan,
+perubahan arah, luas/aspek kotak, jarak ke tetangga terdekat,
+kepadatan lokal, diam/tidak, dan 2 fitur perilaku (seberapa sering
+label berubah + seberapa stabil). Masukan: catatan tracking
+(frame, track_id, x, y, w, h, behavior). Keluaran: array
+(jumlah window, 32, 12) + info tiap window.
+
+**34. `inference.py` — Penilai anomali (Stage3Scorer).**
+Muat checkpoint LSTM-AE sekali, lalu nilai window demi window.
+Masukan: catatan tracking atau sequence fitur. Keluaran: skor tiap
+window + flag anomali (skor > ambang). Dipakai `live_demo.py` buat
+nilai buffer 30 detik tiap track. Bisa juga jalan sendiri via CLI.
+
+**35. `train.py` — Sekolahnya Stage 3.**
+Latih LSTM-AE dari sequence normal (ayam sehat): 50 epoch, batch 32,
+Adam lr 1e-3. Masukan: file sequence `.npy`. Keluaran: checkpoint
+`.pt` (bobot + ambang + statistik normalisasi).
+
+**36. `prepare_sequences.py` — Siapin data latih v1.**
+Ubah output tracking jadi sequence buat latih v1 — hard-coded ke
+video contoh fCam16 (frame 1400x900). Dipakai sekali waktu itu saja.
+
+**37. `prepare_sequences_v2.py` — Siapin data latih v2.**
+Versi umum dari `prepare_sequences.py`: baca pasangan tracks +
+prediksi Stage 2 fine-tune dari 5 video (091, 080, 075, kandang
+atas + miring) jadi 22.910 sequence (19.474 latih / 3.436 val).
+Dipakai buat latih v2.
+
+**38. `eval_test_set.py` — Uji Stage 3 di test set berlabel.**
+Nilai checkpoint di test set yang punya label sakit/sehat (kalau ada).
+Di proyek ini tidak ada label sakit beneran, jadi file ini belum
+pernah menghasilkan angka yang bisa dikutip.
+
+**39. `evaluate_v2.py` — Evaluasi jujur v2.**
+Ukur statistik error val (mean, p95, p99), FPR jujur split-half
+(0,87%), dan deteksi perturbasi sintetis (teleport, speed spike,
+frozen). Hasilnya: val loss 0,2945; blind spot stillness bertahan
+(ayam beku cuma 3/500 ketangkap).
+
+**40. `diagnose.py` — Aturan diagnosis (PROVISIONAL).**
+Pohon keputusan dari dokumen Part 2 untuk satu buffer 30 detik:
+overlap tinggi → HUDDLING; resting > 85% + kecepatan ~0 → LETHARGY;
+agonistic tinggi + variansi kecepatan melonjak → PECKING_OUTBREAK
+(tidak pernah terjadi dengan Stage 2 yang 3 kelas); kalau tidak ada
+yang cocok → PANIC. Plus `health_status()`: sehat / dicurigai /
+sakit. Diukur di 1.218 buffer normal: HUDDLING bunyi 18,6%,
+LETHARGY 27,8% — jadi aturan ini sering bunyi pada ayam sehat.
+
+**41. `measure_diagnosis_rates.py` — Ukur seberapa sering aturan bunyi.**
+Hitung, di video normal, berapa % buffer 30 detik yang memenuhi
+syarat tiap aturan diagnosis. Masukan: pasangan tracks + prediksi.
+Keluaran: laporan rate (HUDDLING 18,6%, LETHARGY 27,8%, PECKING 0%).
 
 ### 5.8 `backend/visualization/` — Dashboard
 
-**35. `dashboard.py` — TODO, masih kosong.**
+**42. `dashboard.py` — TODO, masih kosong.**
 Cuma satu baris komentar: "Streamlit dashboard". Belum ada isi.
 
 ### 5.9 `tests/` — Tes otomatis
 
-**36. `test_stage2.py` — 10 tes Stage 2.**
+**43. `test_stage2.py` — 10 tes Stage 2.**
 Ngetes mapping 15→4 (lengkap + normalisasi + unknown), sampling frame
 merata, bentuk hasil preprocessing, clip builder (video sintetis +
 skala koordinat), manifest data prep (termasuk pooping dikecualikan),
@@ -489,19 +565,34 @@ dataset asli (semua fixture dibuat sintetis) — kecuali tes plumbing
 yang mengunduh checkpoint VideoMAE-Small (±90 MB, sekali saja) dan
 jalan di CPU.
 
-**37. `test_live_demo.py` — 9 tes live demo.**
+**44. `test_live_demo.py` — 22 tes live demo.**
 Ngetes helper `live_demo.py` tanpa model dan tanpa video asli:
 TrackState (siap sesudah 16 frame, reset saat hilang, statis vs
 bergerak), pilih track yang paling lama tidak diklasifikasi,
-`draw_tracks` di frame kosong, default argparse + `is_url`, dan
-`open_capture` file yang tidak ada. Jalankan: `pytest tests/test_live_demo.py -v`.
+`draw_tracks` di frame kosong, default argparse + `is_url`,
+`open_capture` file yang tidak ada, plus 13 tes sambungan Stage 3
+(flag `--stage3-checkpoint`/`--no-stage3`, `resolve_stage3`,
+`majority_behavior`, `add_record`, `finalize_health_buffer` sehat /
+LETHARGY / data kurang / multi-track, `densify_records` interpolasi
++ gap, `draw_tracks` dengan status kesehatan).
+Jalankan: `pytest tests/test_live_demo.py -v`.
 
-**38. `test_stage1.py` — TODO, masih kosong.** Satu baris: "Stage 1 tests".
-**39. `test_stage3.py` — TODO, masih kosong.** Satu baris: "Stage 3 tests".
-**40. `test_api.py` — TODO, masih kosong.** Satu baris: "API tests".
+**45. `test_stage1.py` — TODO, masih kosong.** Satu baris: "Stage 1 tests".
+**46. `test_stage3.py` — TODO, masih kosong.** Satu baris: "Stage 3 tests".
+**47. `test_api.py` — TODO, masih kosong.** Satu baris: "API tests".
 
-Total tes yang beneran jalan sekarang: 19 (10 Stage 2 + 9 live demo) —
-semuanya lolos (`pytest`, commit `a211346`).
+**48. `test_stage3_features.py` — 7 tes feature extractor.**
+Ngetes 12 fitur Stage 3: bentuk output, kecepatan, diam, tetangga
+terdekat, interpolasi gap, dan label perilaku (ganti label +
+stabilitas). Tanpa model, tanpa data asli.
+
+**49. `test_stage3_diagnose.py` — 7 tes aturan diagnosis.**
+Ngetes pohon keputusan `diagnose.py`: HUDDLING, LETHARGY, PANIC
+(fallback), `health_status` sehat / dicurigai / sakit, dan flag
+`provisional` yang selalu True. Tanpa model, tanpa data asli.
+
+Total tes yang beneran jalan sekarang: 46 (10 Stage 2 + 22 live demo
++ 14 Stage 3) — semuanya lolos (`pytest`, commit `574a626`).
 
 ## 6. Cara jalanin
 
@@ -585,12 +676,12 @@ dan **tes jalur RTSP di laptop sebelum 2 Des** (belum pernah teruji).
 
 | Bagian | Status |
 |---|---|
-| **Stage 3 (LSTM-AE)** | Modul ada di branch lain: `stage3/anomaly-setup` (ditulis Ysoap/Ellen). Di branch ini (`stage2/behavior-setup`) cuma stub TODO. Belum disambungin ke output model fine-tune, belum dilatih di data kandang. |
+| **Stage 3 (LSTM-AE)** | Sudah di-merge ke branch ini (commit `574a626`) dan disambungin ke demo live (`live_demo.py`): tiap track dinilai per buffer 30 detik → SEHAT / DICURIGAI / SAKIT (PROVISIONAL). Checkpoint `stage3_lstm_ae.pt` TIDAK di repo — unduh dari Drive (folder `PBL-Ayam/runs/`, file `stage3_lstm_ae_v2.pt`). Ambang diagnosis belum tervalidasi pada ayam sakit beneran; aturan sering bunyi pada ayam sehat (HUDDLING 18,6%, LETHARGY 27,8%); blind spot stillness masih ada. Integrasi ke FastAPI/Firebase belum jalan. |
 | **Firebase + API** | `backend/api/` masih kerangka (TODO). Project Firebase di dokumen: `chicken-anomaly-detection`. Belum ada koneksi jalan. |
 | **Aplikasi Kotlin** | Kerangka di `mobile-app/` (Gradle + manifest + folder kosong). Tidak ada satu pun file `.kt` di seluruh riwayat repo. Aplikasi yang sudah ada ada di sisi user, bukan di repo. |
 | **VPS** | Belum dipilih (belum ada IP/spek/akses). Demo 2 Des pakai laptop, bukan VPS. |
 | **Dashboard** | `backend/visualization/dashboard.py` masih TODO. |
-| **Pipeline live utuh** | `backend/integration/pipeline.py` masih kerangka. Yang jalan buat demo: `live_demo.py` (Stage 1+2 saja). |
+| **Pipeline live utuh** | `backend/integration/pipeline.py` masih kerangka. Yang jalan buat demo: `live_demo.py` (Stage 1+2+3, Stage 3 opsional). |
 | **Uji FPS RTX 3060** | Target dokumen 30 FPS — belum pernah diukur. |
 
 ## 7. Peta repo (biar tidak tersesat)
@@ -606,15 +697,15 @@ chicken-anomaly-system/
 │   │                              compare_gt.py, models/ (Stage 2), models_finetune/ (v2),
 │   │                              notebooks/ (Colab), results/ (hasil tiap uji video),
 │   │                              data_prep/ (pembuat dataset latih)
-│   ├── stage3_anomaly/         → STUB TODO (implementasi asli di branch stage3/anomaly-setup)
-│   ├── integration/            → live_demo.py, pipeline.py (kerangka), buffer_manager.py (TODO)
+│   ├── stage3_anomaly/         → LSTM-AE v2 + diagnosis (PROVISIONAL)
+│   ├── integration/            → live_demo.py (Stage 1+2+3), pipeline.py (kerangka), buffer_manager.py (TODO)
 │   ├── api/                    → main.py (kerangka FastAPI), firebase_client.py + routes.py (TODO)
 │   └── visualization/          → dashboard.py (TODO)
 ├── mobile-app/                 → kerangka Android (belum ada kode Kotlin)
 ├── firebase/                   → config Firebase (lihat MOBILE_FIREBASE_GUIDE.md di docs/)
 ├── streaming-setup/            → setup OBS + MediaMTX
 ├── docs/                       → panduan tambahan (arsitektur, API, mobile-Firebase, git workflow)
-└── tests/                      → tes otomatis (19 tes jalan: 10 stage2 + 9 live demo)
+└── tests/                      → tes otomatis (46 tes jalan: 10 stage2 + 22 live demo + 14 stage3)
 ```
 
 Branch yang dipakai di repo ini:
@@ -633,7 +724,7 @@ Branch yang dipakai di repo ini:
 ---
 
 *Dokumen ini ditulis 22 Nov 2026, dari hasil baca langsung semua
-40 file `.py` di branch `stage2/behavior-setup` (commit `a211346`)
-+ verifikasi angka ke file `gt_comparison.json` dan
+49 file `.py` di branch `stage2/behavior-setup` (commit `574a626`,
+merge Stage 3 v2) + verifikasi angka ke file `gt_comparison.json` dan
 `track_predictions_filtered.json`. Kalau ada angka yang berubah karena
 uji baru, yang berlaku adalah file hasil uji terbaru — bukan dokumen ini.*

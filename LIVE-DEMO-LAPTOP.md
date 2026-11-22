@@ -8,6 +8,8 @@ Lag beberapa detik masih oke — yang penting jalan dan labelnya benar.
 > tampil + rekam) SUDAH teruji di VM pakai file video lokal.
 > Jalur RTSP (OBS → MediaMTX → script) BELUM teruji — wajib dites
 > di laptop sebelum hari H (langkah 5 di bawah).
+> Stage 3 (LSTM-AE v2) SUDAH di-merge ke branch ini dan disambungin
+> ke demo (opsional, PROVISIONAL) — lihat bagian 6.
 
 ## 1. Syarat laptop
 
@@ -37,6 +39,7 @@ git lfs pull   # butuh git-lfs terinstall
 #      ~/workspace/pbl-ayam-obs-rtsp/best_final.pth
 #      ~/workspace/pbl-ayam-obs-rtsp/RT-DETR/rtdetrv2_pytorch
 #    ATAU di mana saja, lalu tunjuk lewat argumen/env (lihat langkah 4).
+#    (Stage 3 butuh 1 file lagi: stage3_lstm_ae_v2.pt — lihat bagian 6.)
 
 # 3. Buat venv + install dependency (CPU saja)
 python -m venv .venv-live
@@ -110,28 +113,96 @@ python backend/integration/live_demo.py --help
 
 Urutan nyala yang benar: **MediaMTX dulu → OBS streaming → script live**.
 
-## 6. Apa yang diharapkan di layar
+## 6. Stage 3 — status sehat / dicurigai / sakit (opsional, PROVISIONAL)
+
+Stage 3 (LSTM-AE v2, ditulis Ysoap/Ellen) sudah satu branch dengan
+demo ini dan sudah disambungin ke `live_demo.py`. Cara kerjanya:
+tiap track dikumpulin gerakannya selama 30 detik (buffer), lalu LSTM
+menilai seberapa "aneh" polanya; kalau rata-rata skor melewati ambang
+μ+3σ = 2,268270, aturan diagnosis menebak penyebabnya (HUDDLING /
+LETHARGY / PECKING_OUTBREAK / PANIC) dan status track jadi
+**SEHAT / DICURIGAI / SAKIT**.
+
+### Aktifin Stage 3
+
+Checkpoint `stage3_lstm_ae.pt` TIDAK ada di repo (bobot tidak masuk
+repo). Download dulu, lalu tunjuk lewat argumen:
+
+1. Download `stage3_lstm_ae_v2.pt` (±225 KB) dari Drive:
+   https://drive.google.com/file/d/13v2b1DUgWGBafx373EvEfscTAExzqK-o/view
+   (folder `PBL-Ayam/runs/`; md5 `af398c6d9b9311a9433a8c7868d27384`,
+   SHA-256 `beb2b57c6dc259dc04ae9fe6f0883e1dcabe44af769f8eac6f9455d262004c8d`).
+2. Taruh di laptop, misal `D:\pbl\stage3_lstm_ae.pt`, lalu jalanin:
+
+```bash
+python backend/integration/live_demo.py \
+    --stage3-checkpoint D:\pbl\stage3_lstm_ae.pt
+```
+
+Tanpa argumen, script mencari checkpoint di env `STAGE3_CHECKPOINT`,
+lalu `backend/stage3_anomaly/models/stage3_lstm_ae.pt`, lalu default
+VM. **Kalau checkpoint tidak ketemu, demo tetap jalan** — cuma label
+perilaku saja, dengan peringatan di terminal. Matikan paksa dengan
+`--no-stage3`.
+
+### Yang tampil di layar (kalau Stage 3 aktif)
+
+- Baris ke-2 di bawah label perilaku tiap track yang sudah dinilai
+  (butuh 30 detik data dulu): `SEHAT (PROV)` hijau,
+  `DICURIGAI · LETHARGY (PROV)` kuning, `SAKIT · LETHARGY (PROV)` merah.
+- Di terminal, tiap ~10 detik: `... | sehat 5 dicurigai 2 sakit 0 [PROV]`.
+- Tiap buffer yang dinilai muncul satu baris log, misal:
+  `stage3: ID 7 buffer 30 dtk -> dicurigai (LETHARGY) skor 2.41 (ambang 2.27) [PROVISIONAL]`.
+- Rekaman `live_demo_output.mp4` ikut menampilkan baris status ini.
+
+### Batasan jujur — WAJIB disampaikan saat demo
+
+- **Status ini PROVISIONAL, bukan vonis.** Ambang diagnosis belum
+  tervalidasi pada ayam sakit beneran, karena **tidak ada label
+  sakit/sehat di data apa pun**.
+- **Aturan diagnosis sering bunyi pada ayam sehat.** Di 1.218 buffer
+  normal 30 detik: HUDDLING bunyi 18,6%, LETHARGY 27,8%. Satu buffer
+  "dicurigai" tidak berarti ayam itu sakit — status "sakit" butuh
+  penyebab yang sama di 3 buffer berturut-turut, dan itu pun masih
+  provisional.
+- **LSTM tidak bisa menangkap ayam yang berhenti bergerak** (blind
+  spot stillness: ayam beku cuma 3/500 ketangkap di tes). Aturan
+  LETHARGY yang menutupi celah ini justru yang paling sering
+  false-alarm (27,8%).
+- **PECKING_OUTBREAK tidak akan pernah muncul** di demo ini — Stage 2
+  cuma kenal 3 kelas (INGESTIVE/ACTIVE/RESTING), tidak ada kelas
+  agresi, jadi cabangnya tidak bisa terpicu.
+- **Buffer pertama baru muncul sesudah 30 detik** per track — track
+  yang baru muncul atau sering hilang belum punya status.
+
+## 7. Apa yang diharapkan di layar
 
 - Jendela **"PBL Ayam — LIVE demo"**: video + kotak tiap ayam.
 - Kotak **hijau** = INGESTIVE (makan/minum), **oranye** = ACTIVE
   (gerak), **biru** = RESTING (istirahat), **putih** = belum ada label
   / benda statis.
 - Teks di atas kotak: `ID <n> <LABEL> <confidence>` (mis. `ID 3 INGESTIVE 0.95`).
+- Kalau Stage 3 aktif dan track sudah dinilai (butuh 30 detik data):
+  baris ke-2 di bawah label perilaku, mis. `DICURIGAI · LETHARGY (PROV)`.
 - Di terminal, tiap ~10 detik muncul status:
   `[  120 dtk] baca 30.0 fps | proses 0.9 fps | track aktif 8 | klip 12 | label {'RESTING': 7, 'INGESTIVE': 5}`
+  (kalau Stage 3 aktif, di ujungnya ada `| sehat 5 dicurigai 2 sakit 0 [PROV]`).
 - Label tiap track diperbarui tiap beberapa detik (label lama tetap
   tampil di antaranya) — ini normal, bukan error.
 - Video berlabel tersimpan di `live_demo_output.mp4` (buat diputar ulang
   / bukti kalau jendela live bermasalah).
 - Berhenti: tekan **q** di jendela live, atau **Ctrl+C** di terminal.
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 | Gejala | Penyebab / solusi |
 |---|---|
 | `ERROR: tidak bisa membuka sumber` | MediaMTX belum jalan (`docker ps`) atau OBS belum streaming. Cek urutan langkah 5. |
 | `ERROR: bobot ChickenDet tidak ditemukan` | `best_final.pth` belum disalin — lihat langkah 2, atau pakai `--detector-weights`. |
 | `ERROR: repo RT-DETRv2 tidak ditemukan` | Folder `RT-DETR/rtdetrv2_pytorch` belum disalin, atau pakai `--rtdetr-repo`. |
+| `Stage 3 NONAKTIF: checkpoint tidak ditemukan` | Bukan error — demo tetap jalan tanpa Stage 3. Kalau mau Stage 3 aktif, download checkpoint-nya (bagian 6) dan tunjuk lewat `--stage3-checkpoint`. |
+| `PERINGATAN: Stage 3 gagal dimuat` | Checkpoint rusak / tidak cocok — demo lanjut tanpa Stage 3. Cek md5 file (bagian 6) dan download ulang kalau beda. |
+| Status kesehatan tidak muncul-muncul | Butuh 30 detik data per track dulu. Track yang baru muncul atau sering hilang belum punya buffer penuh — tunggu. |
 | Jendela live tidak muncul | Laptop headless / tanpa DISPLAY: jalankan dengan `--no-display`, lihat `live_demo_output.mp4` saja. |
 | Gambar patah-patah / lambat banget | Normal di CPU — terukur di VM: 0,24 frame/detik proses (laptop 4+ core diharapkan ~1 frame/detik). Naikkan `--detect-every 10` dan `--classify-interval 4`. Jangan turunkan resolusi OBS di bawah 720p (model dilatih di 720p). |
 | Label lama tidak berubah | Klasifikasi memang dijeda (`--track-reclassify-s`, default 5 dtk) supaya CPU tidak penuh. Tunggu beberapa detik. |
@@ -139,10 +210,10 @@ Urutan nyala yang benar: **MediaMTX dulu → OBS streaming → script live**.
 | ID ayam gonta-ganti | Tracking di frame rate rendah memang begitu (oklusi + ayam mirip). Bukan error fatal buat demo. |
 | Semua label INGESTIVE | Diketahui: model fine-tune over-prediksi INGESTIVE di video baru (precision 12,87% di video 075). Sampaikan jujur saat demo, jangan klaim akurasi. |
 
-## 8. Yang TIDAK dilakukan demo ini
+## 9. Yang TIDAK dilakukan demo ini
 
 - Bukan monitoring 24/7 (laptop harus nyala, CPU lambat).
-- Tidak ada Stage 3 (sehat/dicurigai/sakit) — demo berhenti di label
-  perilaku (INGESTIVE / ACTIVE / RESTING).
+- Stage 3 ADA (opsional) tapi statusnya PROVISIONAL — bukan vonis
+  sakit (lihat bagian 6).
 - Tidak ada Firebase / Telegram / aplikasi Kotlin di demo ini.
 - Label = prediksi model, bisa salah (lihat tabel troubleshooting).
