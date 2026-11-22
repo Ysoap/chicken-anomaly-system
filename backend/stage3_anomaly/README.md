@@ -124,6 +124,23 @@ What training does:
 Training runs on CPU for small datasets and uses CUDA automatically when
 available (`--device` overrides).
 
+## Training v2 (22 Nov 2026)
+
+The v2 checkpoint retrains the same architecture and recipe on all
+five Stage 2 fine-tune v2 video outputs (091 top-view, 080 miring,
+075 miring, kandang sesi 1 top-view + side-view): 22,910 sequences
+(19,474 train / 3,436 validation), built with
+`prepare_sequences_v2.py` from the filtered tracks + filtered
+predictions. Final validation loss 0.2945 (v1: 0.7061 on 15 windows).
+Threshold is mu+3*sigma of validation errors, 2.268270, per the design
+document (p99 is 2.523817). Split-half false positive rate 0.87%
+(target < 5%). Perturbation suite: teleport and speed spike flagged
+100%, frozen motion 0.6% -- the stillness blind spot from v1 persists.
+Full numbers, per-video breakdown, diagnosis-rule firing rates, and
+limitations are in TRAINING_NOTES.md. The v2 checkpoint is not
+committed to git (project rule: no model weights in the repo); its
+location and SHA-256 are in TRAINING_NOTES.md.
+
 ## Inference
 
 ### Library API (for the integration pipeline)
@@ -188,6 +205,31 @@ The printed table shows PASS or FAIL per target together with the
 confusion counts, so a failing run says exactly which side is weak:
 missed anomalies (low recall) or too many false alarms (high FPR).
 
+## Diagnosis rules (provisional)
+
+`diagnose.py` turns an anomalous 30-second buffer of scored windows
+into a suspected cause, following the decision tree in the Part 2
+design document (`chicken_0_3olt.pdf`), in the document's own order:
+
+1. Overlap high (birds piling up) -> HUDDLING (heater off / draft
+   curtain leak).
+2. Resting proportion above 85% AND mean speed about 0 -> LETHARGY
+   (infectious disease / dehydration).
+3. Agonistic proportion high AND speed variance spiking -> PECKING
+   OUTBREAK (light too bright / cannibalism).
+4. Anomalous but none of the above -> PANIC / STAMPEDE (loud noise /
+   rat predator).
+
+PROVISIONAL: the document gives numbers only for rule 2. Every other
+threshold is a provisional value chosen from the Stage 3 v2 feature
+distributions and must be re-validated on real barn data. Rule 3 can
+never fire with the current Stage 2 (VideoMAE knows only INGESTIVE /
+ACTIVE / RESTING, so the agonistic proportion is always 0); the branch
+is implemented for a future agonistic class. Health status
+(sehat / dicurigai / sakit) follows the project brief: no anomaly is
+sehat, an anomaly in one buffer is dicurigai, the same cause in 3 or
+more consecutive buffers is sakit -- also provisional.
+
 ## File map
 
 | File | Purpose |
@@ -197,8 +239,13 @@ missed anomalies (low recall) or too many false alarms (high FPR).
 | train.py | Training CLI. Writes checkpoints to models/. |
 | inference.py | Stage3Scorer library API plus a scoring CLI. |
 | eval_test_set.py | Labeled evaluation CLI against the pipeline targets. |
+| prepare_sequences.py | fCam16-specific sequence preparation (first training run). |
+| prepare_sequences_v2.py | General sequence preparation from any Stage 2 fine-tune outputs. |
+| evaluate_v2.py | Honest v2 evaluation: val stats, split-half FPR, per-video errors, perturbation suite. |
+| diagnose.py | Provisional diagnosis rules from the Part 2 decision tree. |
 | models/ | Trained checkpoints (created by train.py, not committed with data). |
 | ../../tests/test_stage3_features.py | Pytest coverage for the extractor and the model. |
+| ../../tests/test_stage3_diagnose.py | Pytest coverage for the diagnosis rules. |
 
 Run the tests from the repository root:
 
