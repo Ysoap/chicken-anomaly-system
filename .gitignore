@@ -33,10 +33,10 @@ data/ChickenAct/*
 !data/ChickenAct/.gitkeep
 
 # Android
-mobile-app/.gradle/
-mobile-app/.idea/
-mobile-app/local.properties
-mobile-app/google-services.json
+**/.gradle/
+**/.idea/
+**/local.properties
+**/google-services.json
 mobile-app/build/
 mobile-app/app/build/
 *.apk
