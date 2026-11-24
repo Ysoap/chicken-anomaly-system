@@ -17,6 +17,9 @@ class DailyLogViewModel(
     private val repository: FirebaseRepository = FirebaseRepository()
 ) : ViewModel() {
 
+    /** True when Firebase is unreachable and the log shown is SIMULATED demo data. */
+    val isDemoMode: Boolean = repository.isDemoMode
+
     private val _selectedDate = MutableStateFlow(FirebaseRepository.getTodayString())
     val selectedDate: StateFlow<String> = _selectedDate.asStateFlow()
 

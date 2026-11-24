@@ -27,7 +27,7 @@ data class Stage3Status(
     val cadence_sec: Double = 1.0,
     val threshold_percentile: Int = 99,
     val reconstruction_loss: Double = 0.0,
-    val threshold: Double = 0.0185,
+    val threshold: Double = 2.268, // LSTM-AE reconstruction-error scale (backend scorer, mu+3sigma)
     val status: String = "IDLE",
     val updated_at: Long = 0L
 )

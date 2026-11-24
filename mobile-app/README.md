@@ -31,10 +31,11 @@ Built with **Kotlin**, **Jetpack Compose (Material 3)**, **AndroidX Media3 (ExoP
 - **Stage 3 (LSTM Autoencoder)**: Scoring cadence (1s), reconstruction MSE loss, threshold status, and 12-feature health metrics.
 
 ### 4. ⚙️ Settings & Alert Controls (`SettingsScreen`)
-- Custom RTSP and HLS stream URL inputs.
-- Anomaly sensitivity threshold slider ($0.008$ to $0.040$).
-- Circadian / Night Mode toggle (automatically relaxes stillness thresholds during scheduled dark hours).
-- Push notification toggle for FCM alerts.
+- Custom RTSP and HLS stream URL inputs (manual override; blank = follow `/stream/info` from Firebase).
+- Anomaly sensitivity threshold slider ($0.5$ to $5.0$, default $2.268$) in the backend's LSTM-AE reconstruction-error scale. The slider sets the threshold shown by the Live Monitor gauge; the flock status (NORMAL / WARNING / CRITICAL) is still computed by the backend.
+- Push notification toggle for FCM alerts (subscribes/unsubscribes the `anomalies` topic).
+- All settings are persisted with Jetpack DataStore and restored when the app reopens.
+- **Demo mode:** when Firebase is unreachable the app shows simulated data, rescaled to the backend scale (threshold 2.268), with a "MODE DEMO" banner on the Live Monitor and Daily Logs screens.
 
 ---
 
@@ -49,13 +50,17 @@ mobile-app/app/src/main/java/com/chickendetect/
 │   │   ├── StageInfo.kt           # Stage 1, 2, and 3 telemetry models
 │   │   ├── DailyLog.kt            # Daily summary, hourly metrics & logs
 │   │   └── AnomalyIncident.kt     # Anomaly incident records & snapshots
+│   ├── settings/
+│   │   └── SettingsRepository.kt  # DataStore-persisted user settings
 │   └── firebase/
 │       ├── FirebaseRepository.kt  # Realtime Database Flow observers with offline support
+│       ├── FcmTopic.kt            # Subscribe/unsubscribe the FCM "anomalies" topic
 │       └── ChickenFCMService.kt   # FCM push notification receiver
 │
 ├── viewmodel/
 │   ├── MonitoringViewModel.kt     # Live monitor state & stream controls
 │   ├── DailyLogViewModel.kt       # Date picker, daily metrics & incident selection
+│   ├── SettingsViewModel.kt       # Settings state backed by DataStore
 │   └── StageDiagnosticsViewModel.kt # Real-time telemetry for all 3 pipeline stages
 │
 └── ui/

@@ -18,6 +18,10 @@ class FirebaseRepository {
     private var isFirebaseAvailable = false
     private var database: FirebaseDatabase? = null
 
+    /** True when Firebase is unreachable: the flows below emit SIMULATED demo data. */
+    val isDemoMode: Boolean
+        get() = !isFirebaseAvailable
+
     init {
         try {
             val app = FirebaseApp.getInstance()
@@ -37,6 +41,9 @@ class FirebaseRepository {
 
     /**
      * Observes real-time status of the flock from /status/current (or simulated flow in demo mode).
+     *
+     * DEMO MODE: values are SIMULATED, rescaled to the backend's reconstruction-error
+     * scale (threshold 2.268). They are labelled as demo in the UI — never real flock data.
      */
     fun observeCurrentStatus(): Flow<FlockStatus> {
         val db = database
@@ -44,14 +51,14 @@ class FirebaseRepository {
             return flow {
                 var tick = 0
                 while (true) {
-                    val score = 0.0120 + (Math.sin(tick * 0.2) * 0.0040)
-                    val status = if (score > 0.0185) "WARNING" else "NORMAL"
+                    val score = 1.47 + (Math.sin(tick * 0.2) * 0.49)
+                    val status = if (score > 2.268) "WARNING" else "NORMAL"
                     emit(
                         FlockStatus(
                             flock_count = 34,
                             active_tracks = 32,
                             anomaly_score = score,
-                            anomaly_threshold = 0.0185,
+                            anomaly_threshold = 2.268,
                             status = status,
                             behavior_distribution = BehaviorDistribution(
                                 ingestive_pct = 28.0,
@@ -159,8 +166,8 @@ class FirebaseRepository {
                             model = "LSTM Autoencoder (Unsupervised)",
                             cadence_sec = 1.0,
                             threshold_percentile = 99,
-                            reconstruction_loss = 0.0135,
-                            threshold = 0.0185,
+                            reconstruction_loss = 1.65,
+                            threshold = 2.268,
                             status = "HEALTHY",
                             updated_at = System.currentTimeMillis() / 1000
                         )
@@ -175,7 +182,7 @@ class FirebaseRepository {
                 override fun onDataChange(snapshot: DataSnapshot) {
                     val stage1 = snapshot.child("stage1").getValue(Stage1Status::class.java) ?: Stage1Status(status = "HEALTHY", fps = 29.2)
                     val stage2 = snapshot.child("stage2").getValue(Stage2Status::class.java) ?: Stage2Status(status = "HEALTHY", throughput_clips_per_sec = 10.0)
-                    val stage3 = snapshot.child("stage3").getValue(Stage3Status::class.java) ?: Stage3Status(status = "HEALTHY", reconstruction_loss = 0.0135)
+                    val stage3 = snapshot.child("stage3").getValue(Stage3Status::class.java) ?: Stage3Status(status = "HEALTHY", reconstruction_loss = 1.65)
                     trySend(AllStagesStatus(stage1, stage2, stage3))
                 }
 
@@ -202,7 +209,7 @@ class FirebaseRepository {
                         time_str = "10:15:20",
                         track_id = 14,
                         severity = "WARNING",
-                        anomaly_score = 0.0245,
+                        anomaly_score = 3.00,
                         duration_sec = 35,
                         primary_cue = "Prolonged Stillness (Lethargy)",
                         snapshot_url = "https://images.unsplash.com/photo-1548550023-2bdb3c5beed7?auto=format&fit=crop&w=400&q=80"
@@ -213,7 +220,7 @@ class FirebaseRepository {
                         time_str = "09:20:11",
                         track_id = 22,
                         severity = "CRITICAL",
-                        anomaly_score = 0.0385,
+                        anomaly_score = 4.72,
                         duration_sec = 60,
                         primary_cue = "Abnormal Flock Crowding",
                         snapshot_url = "https://images.unsplash.com/photo-1516467508483-a7212febe31a?auto=format&fit=crop&w=400&q=80"
@@ -226,7 +233,7 @@ class FirebaseRepository {
                         summary = DailySummary(
                             date = dateStr,
                             total_anomalies = 2,
-                            peak_anomaly_score = 0.0385,
+                            peak_anomaly_score = 4.72,
                             peak_time = "09:20:11",
                             avg_flock_count = 33,
                             behavior_breakdown = BehaviorHours(

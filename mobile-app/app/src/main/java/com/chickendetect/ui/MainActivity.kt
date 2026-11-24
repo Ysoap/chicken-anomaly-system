@@ -14,12 +14,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.chickendetect.data.firebase.FcmTopic
+import com.chickendetect.data.settings.SettingsRepository
 import com.chickendetect.ui.screens.DailyLogScreen
 import com.chickendetect.ui.screens.LiveMonitorScreen
 import com.chickendetect.ui.screens.SettingsScreen
@@ -28,6 +31,8 @@ import com.chickendetect.ui.theme.ChickenDetectTheme
 import com.chickendetect.viewmodel.DailyLogViewModel
 import com.chickendetect.viewmodel.MonitoringViewModel
 import com.chickendetect.viewmodel.StageDiagnosticsViewModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     object Monitor : Screen("monitor", "Live Monitor", Icons.Default.Videocam)
@@ -39,6 +44,16 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Subscribe to the backend's anomaly-alert topic ("anomalies") when the
+        // user wants push notifications (persisted setting, default on). The
+        // Settings toggle can unsubscribe again at any time.
+        lifecycleScope.launch {
+            val notificationsEnabled =
+                SettingsRepository(applicationContext).notificationsEnabled.first()
+            FcmTopic.setSubscribed(notificationsEnabled)
+        }
+
         setContent {
             ChickenDetectTheme {
                 MainAppScaffold()

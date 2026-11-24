@@ -34,6 +34,8 @@ fun LiveMonitorScreen(
 ) {
     val flockStatus by viewModel.flockStatus.collectAsState()
     val streamInfo by viewModel.streamInfo.collectAsState()
+    val effectiveStreamUrl by viewModel.effectiveStreamUrl.collectAsState()
+    val gaugeThreshold by viewModel.threshold.collectAsState()
     val scrollState = rememberScrollState()
 
     val statusColor = when (flockStatus.status.uppercase()) {
@@ -93,9 +95,38 @@ fun LiveMonitorScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Live Cam Video Player
+        // Demo mode banner: Firebase unreachable, numbers on this screen are simulated.
+        if (viewModel.isDemoMode) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = AnomalyWarning.copy(alpha = 0.18f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = AnomalyWarning,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "MODE DEMO — Firebase tidak terjangkau. Angka di layar ini data simulasi, bukan data kandang nyata.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        // Live Cam Video Player (URL from /stream/info, unless overridden in Settings)
         LiveVideoPlayer(
-            streamUrl = streamInfo.hls_url.ifBlank { streamInfo.rtsp_url },
+            streamUrl = effectiveStreamUrl,
             snapshotUrl = streamInfo.snapshot_url,
             isOnline = streamInfo.is_online,
             cameraName = streamInfo.camera_name
@@ -140,7 +171,9 @@ fun LiveMonitorScreen(
 
                 AnomalyGauge(
                     score = flockStatus.anomaly_score,
-                    threshold = flockStatus.anomaly_threshold
+                    // Persisted gauge threshold (backend scale, default 2.268).
+                    // The status pill above still comes from the backend's own status.
+                    threshold = gaugeThreshold.toDouble()
                 )
             }
         }
