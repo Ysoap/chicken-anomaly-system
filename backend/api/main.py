@@ -39,6 +39,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Optional
@@ -50,6 +51,22 @@ try:  # package import (uvicorn backend.api.main:app)
     from .firebase_client import FirebaseClient
 except ImportError:  # direct module import fallback
     from firebase_client import FirebaseClient  # type: ignore
+
+try:  # package import (uvicorn backend.api.main:app)
+    from ..integration.flock_status import map_flock_status
+except ImportError:  # direct module import fallback
+    # flock_status tinggal di backend/integration (bukan satu folder
+    # dengan file ini), jadi tambahkan folder itu ke sys.path dulu
+    # berdasarkan lokasi file ini — fallback polos tidak akan ketemu.
+    import os as _os
+    import sys as _sys
+
+    _integration_dir = _os.path.normpath(
+        _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "integration")
+    )
+    if _integration_dir not in _sys.path:
+        _sys.path.insert(0, _integration_dir)
+    from flock_status import map_flock_status  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +99,18 @@ class PipelineState:
         self._history: Deque[Dict[str, Any]] = deque(maxlen=history_size)
         self._windows_scored = 0
         self._anomalies_detected = 0
+        # Snapshot kawanan terakhir (diisi Pipeline.set_flock_snapshot
+        # dari process_frame / feed_records; lihat _status_payload).
+        # Bentuknya sama dengan behavior_distribution di §2.1.
+        self._flock_snapshot: Dict[str, Any] = {
+            "flock_count": 0,
+            "active_tracks": 0,
+            "behavior_distribution": {
+                "ingestive_pct": 0.0,
+                "active_pct": 0.0,
+                "resting_pct": 0.0,
+            },
+        }
         self.scorer = scorer
         self.scorer_error = scorer_error
         self.firebase = firebase_client or FirebaseClient()
@@ -154,15 +183,102 @@ class PipelineState:
             return float(getattr(self.scorer, "threshold", 0.0))
         return None
 
-    def _status_payload(self, current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def set_flock_snapshot(
+        self,
+        flock_count: int,
+        active_tracks: int,
+        behavior_distribution: Dict[str, Any],
+    ) -> None:
+        """Simpan snapshot kawanan terakhir dari pipeline.
+
+        Dipanggil Pipeline.process_frame / feed_records setiap kali ada
+        record Stage 1 + label Stage 2 baru (lihat
+        backend/integration/pipeline.py). Tanpa ini API tidak punya
+        sumber data flock sama sekali: score_records hanya menerima
+        record tracking mentah dan tidak tahu jumlah track atau
+        distribusi perilaku.
+
+        Args:
+            flock_count: jumlah track (ayam) yang terlihat.
+            active_tracks: jumlah track di frame proses terakhir.
+            behavior_distribution: dict persen perilaku dengan kunci
+                ingestive_pct / active_pct / resting_pct.
+        """
+        distribution = behavior_distribution or {}
         with self._lock:
-            windows = self._windows_scored
-            anomalies = self._anomalies_detected
+            self._flock_snapshot = {
+                "flock_count": int(flock_count),
+                "active_tracks": int(active_tracks),
+                "behavior_distribution": {
+                    "ingestive_pct": float(distribution.get("ingestive_pct", 0.0)),
+                    "active_pct": float(distribution.get("active_pct", 0.0)),
+                    "resting_pct": float(distribution.get("resting_pct", 0.0)),
+                },
+            }
+
+    def _recent_health_counts(self) -> Dict[str, int]:
+        """Hitung status kesehatan dari window terakhir tiap track.
+
+        Jalur API tidak memakai aturan diagnosis diagnose.py (itu
+        lapisan live_demo.py), jadi kesehatan di sini diturunkan dari
+        flag is_anomaly pada window terakhir tiap track_id di history:
+        window terakhir anomal -> "sakit", selain itu "sehat".
+        "dicurigai" tidak ada padanannya di jalur ini (selalu 0).
+        History dibatasi (default 200 entry) jadi pemindaian ini
+        terbatas.
+        """
+        counts = {"sehat": 0, "dicurigai": 0, "sakit": 0}
+        with self._lock:
+            seen = set()
+            for entry in reversed(self._history):
+                track_id = entry.get("track_id")
+                if track_id in seen:
+                    continue
+                seen.add(track_id)
+                if entry.get("is_anomaly"):
+                    counts["sakit"] += 1
+                else:
+                    counts["sehat"] += 1
+        return counts
+
+    def _status_payload(self, current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Bangun payload DATAR /status/current sesuai Desain §2.1.
+
+        Bentuk lama ({"current": <window mentah>, "windows_scored",
+        "anomalies_detected", "updated_at": string ISO}) diganti:
+        aplikasi Android hanya mengenal field datar di bawah ini, dan
+        updated_at wajib epoch detik (int), bukan string ISO — kalau
+        deserialisasi gagal, repository aplikasi jatuh ke fallback.
+
+        Skor anomaly diambil dari window terakhir (entry yang sedang
+        direkam); ambang dari entry itu, atau dari scorer kalau entry
+        tidak membawanya. Skala threshold dipakai apa adanya (v2 =
+        2.268, JANGAN di-rescale).
+        """
+        with self._lock:
+            snapshot = {
+                "flock_count": self._flock_snapshot["flock_count"],
+                "active_tracks": self._flock_snapshot["active_tracks"],
+                "behavior_distribution": dict(
+                    self._flock_snapshot["behavior_distribution"]
+                ),
+            }
+        entry = current or {}
+        score = float(entry.get("score", 0.0) or 0.0)
+        threshold = entry.get("threshold")
+        if threshold is None:
+            threshold = self._scorer_threshold()
+        status = map_flock_status(score, threshold, self._recent_health_counts())
         return {
-            "current": current,
-            "windows_scored": windows,
-            "anomalies_detected": anomalies,
-            "updated_at": _utc_now_iso(),
+            "flock_count": snapshot["flock_count"],
+            "active_tracks": snapshot["active_tracks"],
+            "behavior_distribution": snapshot["behavior_distribution"],
+            "anomaly_score": score,
+            "anomaly_threshold": (
+                float(threshold) if threshold is not None else None
+            ),
+            "status": status,
+            "updated_at": int(time.time()),
         }
 
     # ------------------------------------------------------------------

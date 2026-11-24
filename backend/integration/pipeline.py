@@ -41,7 +41,7 @@ import logging
 import os
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -66,6 +66,101 @@ def _import_sibling(name: str, package_path: str):
         return __import__(package_path, fromlist=[name])
     except Exception:
         return __import__(name)
+
+
+# Label perilaku mentah (keluaran Stage 2) -> 3 kelas perilaku.
+# Label 3 kelas langsung (INGESTIVE / ACTIVE / RESTING) diterima apa
+# adanya; label mentah dipetakan mengikuti taksonomi ChickenAct yang
+# sama dengan backend/stage2_behavior/label_mapping.py (mis. standing
+# masuk RESTING, litter_scratching masuk INGESTIVE). Label yang tidak
+# dikenal diabaikan (tidak masuk distribusi) supaya tidak salah hitung.
+_BEHAVIOR_TO_CLASS = {
+    "ingestive": "INGESTIVE",
+    "active": "ACTIVE",
+    "resting": "RESTING",
+    "eating": "INGESTIVE",
+    "eat": "INGESTIVE",
+    "feeding": "INGESTIVE",
+    "drinking": "INGESTIVE",
+    "drink": "INGESTIVE",
+    "litter_pecking": "INGESTIVE",
+    "pecking": "INGESTIVE",
+    "litter_scratching": "INGESTIVE",
+    "swallowing": "INGESTIVE",
+    "explor_forag": "INGESTIVE",
+    "foraging": "INGESTIVE",
+    "walking": "ACTIVE",
+    "walk": "ACTIVE",
+    "running": "ACTIVE",
+    "run": "ACTIVE",
+    "wing_flapping": "ACTIVE",
+    "flapping": "ACTIVE",
+    "short_leg_move": "ACTIVE",
+    "standing": "RESTING",
+    "stand": "RESTING",
+    "rest": "RESTING",
+    "preening": "RESTING",
+    "preen": "RESTING",
+    "stretching": "RESTING",
+    "stretch": "RESTING",
+    "dust_bathing": "RESTING",
+    "dustbathing": "RESTING",
+    "head_scratching": "RESTING",
+    "body_shaking": "RESTING",
+    "sleeping": "RESTING",
+    "sleep": "RESTING",
+    "sitting": "RESTING",
+    "sit": "RESTING",
+}
+
+
+def _behavior_to_class(behavior: Any) -> Optional[str]:
+    """Petakan satu label perilaku ke INGESTIVE / ACTIVE / RESTING."""
+    if not behavior:
+        return None
+    return _BEHAVIOR_TO_CLASS.get(str(behavior).strip().lower())
+
+
+def _flock_snapshot_from_records(
+    records: List[Dict[str, Any]],
+) -> Tuple[int, int, Dict[str, float]]:
+    """Hitung snapshot kawanan dari record-record tracking.
+
+    Mengembalikan (flock_count, active_tracks, behavior_distribution).
+    Di jalur pipeline ini tidak ada filter track statis seperti di
+    live_demo.py (update_static, ambang 10 px), jadi flock_count dan
+    active_tracks SAMA: jumlah track_id berbeda pada record yang
+    diberikan (frame terakhir di process_frame, semua record yang
+    diumpankan di feed_records). Distribusi perilaku dihitung dari
+    record yang labelnya dikenal; penyebutnya jumlah record berlabel,
+    bukan jumlah record total.
+
+    Catatan jujur: angka ini estimasi dari tracking, bukan sensus —
+    ID ByteTrack bisa pecah (satu ayam jadi dua ID).
+    """
+    track_ids = set()
+    counts = {"INGESTIVE": 0, "ACTIVE": 0, "RESTING": 0}
+    for record in records or []:
+        track_id = record.get("track_id")
+        if track_id is not None:
+            track_ids.add(track_id)
+        cls = _behavior_to_class(record.get("behavior"))
+        if cls is not None:
+            counts[cls] += 1
+    total = counts["INGESTIVE"] + counts["ACTIVE"] + counts["RESTING"]
+    if total > 0:
+        distribution = {
+            "ingestive_pct": counts["INGESTIVE"] / total * 100.0,
+            "active_pct": counts["ACTIVE"] / total * 100.0,
+            "resting_pct": counts["RESTING"] / total * 100.0,
+        }
+    else:
+        distribution = {
+            "ingestive_pct": 0.0,
+            "active_pct": 0.0,
+            "resting_pct": 0.0,
+        }
+    return len(track_ids), len(track_ids), distribution
 
 
 class Pipeline:
@@ -148,6 +243,10 @@ class Pipeline:
     # ------------------------------------------------------------------
     def feed_records(self, records: List[Dict[str, Any]]) -> int:
         """Inject tracking records directly (demo mode, tests, Stage 1)."""
+        flock_count, active_tracks, distribution = _flock_snapshot_from_records(
+            records
+        )
+        self.state.set_flock_snapshot(flock_count, active_tracks, distribution)
         return self.buffer.add_frame_records(records)
 
     def process_frame(self, frame: Any, frame_index: int) -> int:
@@ -157,6 +256,10 @@ class Pipeline:
         records = self.detector(frame, frame_index) or []
         if self.behavior is not None and records:
             records = self.behavior(frame, records) or records
+        flock_count, active_tracks, distribution = _flock_snapshot_from_records(
+            records
+        )
+        self.state.set_flock_snapshot(flock_count, active_tracks, distribution)
         return self.buffer.add_frame_records(records)
 
     def score_ready_windows(self, force: bool = False) -> List[Dict[str, Any]]:
