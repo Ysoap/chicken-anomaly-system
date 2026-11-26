@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.chickendetect.ui.components.AnomalyGauge
 import com.chickendetect.ui.components.BehaviorDistributionBar
@@ -56,7 +57,8 @@ fun LiveMonitorScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
+            // Judul diberi weight agar pill status selalu kebagian lebar (tidak terdesak).
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
                     text = "Live Flock Monitor",
                     style = MaterialTheme.typography.headlineSmall,
@@ -211,7 +213,10 @@ fun LiveMonitorScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                // Column diberi weight(1f) agar "Inspect →" kebagian lebar;
+                // tanpa weight, kolom ini mengambil seluruh lebar intrinsiknya
+                // dan "Inspect →" terjepit sampai ter-render vertikal huruf per huruf.
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "3-Stage CV Pipeline Diagnostics",
                         style = MaterialTheme.typography.titleSmall,
@@ -220,14 +225,19 @@ fun LiveMonitorScreen(
                     Text(
                         text = "Stage 1: RT-DETR • Stage 2: VideoMAE • Stage 3: LSTM-AE",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.Gray
+                        color = Color.Gray,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Text(
                     text = "Inspect →",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(start = 8.dp)
                 )
             }
         }

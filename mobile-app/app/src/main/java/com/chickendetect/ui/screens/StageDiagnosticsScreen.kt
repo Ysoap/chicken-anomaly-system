@@ -122,7 +122,13 @@ private fun StageCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // Row judul diberi weight(1f) agar badge status selalu kebagian
+                // lebar penuh; tanpa weight, judul panjang mendesak badge sampai
+                // "HEALTHY" ter-wrap (Stage 1) atau bertumpuk vertikal (Stage 3).
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -131,6 +137,7 @@ private fun StageCard(
                 // Health status badge
                 Row(
                     modifier = Modifier
+                        .padding(start = 8.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(statusColor.copy(alpha = 0.15f))
                         .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -147,7 +154,10 @@ private fun StageCard(
                         text = status.uppercase(),
                         color = statusColor,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        // Badge tidak boleh ter-wrap: satu baris selalu.
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -162,13 +172,16 @@ private fun StageCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Parameter Grid
+            // Parameter Grid: tiap kolom diberi weight(1f) + jarak antar kolom,
+            // supaya nilai tidak saling menempel ("0.4 clips/sec365 clips",
+            // "2.2683 (P99)12 Spatio-Temporal Metrics"). SpaceBetween tanpa
+            // weight tidak memberi celah saat total lebar melebihi layar.
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 details.forEach { (key, value) ->
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(text = key, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
                         Text(text = value, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                     }
