@@ -52,11 +52,18 @@ kandang 24/7.
         --stage3-checkpoint /path/ke/stage3_lstm_ae.pt
     # Tanpa Stage 3 (hanya label perilaku):
     python backend/integration/live_demo.py --no-stage3
+    # Kirim data ke Firebase (default aktif; --no-firebase mematikan):
+    python backend/integration/live_demo.py --publish-every 10
+    # Kirim video berlabel ke MediaMTX (aplikasi memutar hasil olahan):
+    python backend/integration/live_demo.py --publish-stream \\
+        rtmp://127.0.0.1:1935/live/processed
     # Berhenti: tekan 'q' di jendela live, atau Ctrl+C.
 """
 
 import argparse
 import os
+import shutil
+import subprocess
 import sys
 import time
 from collections import Counter, deque
@@ -431,6 +438,56 @@ def open_capture(source):
 
 
 # ---------------------------------------------------------------------------
+# [Stream] Kirim video hasil olahan ke MediaMTX (opsional, --publish-stream)
+# ---------------------------------------------------------------------------
+def start_stream_process(rtmp_url, width, height):
+    """Jalankan ffmpeg sebagai pipa: frame BGR mentah (stdin) -> RTMP.
+
+    Frame berlabel dikirim apa adanya dari loop demo (~1 fps); ffmpeg
+    meng-encode libx264 (ultrafast + zerolatency) dan publish ke
+    MediaMTX. Kembalikan subprocess.Popen, atau None kalau ffmpeg
+    tidak ada / gagal start — pemanggil JANGAN mematikan demo karena
+    ini; cukup jalan tanpa streaming.
+
+    Pengecekan 1 detik setelah start: ffmpeg membuka koneksi RTMP
+    saat start; kalau MediaMTX menolak (mis. path live/processed
+    belum dikonfigurasi di mediamtx.yml), proses langsung mati dan
+    fungsi ini mengembalikan None supaya /stream/info tidak
+    mengiklankan URL mati.
+    """
+    if shutil.which("ffmpeg") is None:
+        print("PERINGATAN [Stream]: ffmpeg tidak ditemukan di PATH — "
+              "stream hasil olahan dimatikan, demo + rekaman tetap "
+              "jalan.")
+        return None
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
+           "-f", "rawvideo", "-pix_fmt", "bgr24",
+           "-s", "%dx%d" % (width, height), "-r", "1", "-i", "pipe:0",
+           "-an", "-c:v", "libx264", "-preset", "ultrafast",
+           "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", "10",
+           "-f", "flv", rtmp_url]
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+    except Exception as exc:  # noqa: BLE001 — streaming tidak boleh
+        print(f"PERINGATAN [Stream]: ffmpeg gagal dijalankan ({exc}) — "
+              "stream hasil olahan dimatikan, demo tetap jalan.")
+        return None
+    # Beri 1 detik: kalau koneksi RTMP ditolak, ffmpeg sudah mati.
+    time.sleep(1.0)
+    if proc.poll() is not None:
+        print("PERINGATAN [Stream]: ffmpeg berhenti sesaat setelah "
+              "start — cek MediaMTX (path live/processed sudah "
+              "dikonfigurasi di mediamtx.yml?). Stream hasil olahan "
+              "dimatikan, demo tetap jalan.")
+        return None
+    print(f"[Stream] Mengirim video berlabel ke {rtmp_url} "
+          f"({width}x{height} @ 1 fps, libx264 ultrafast).")
+    return proc
+
+
+# ---------------------------------------------------------------------------
 # Argumen CLI
 # ---------------------------------------------------------------------------
 def build_parser():
@@ -490,6 +547,21 @@ def build_parser():
                     help="Jangan tampilkan jendela live (headless / tes).")
     ap.add_argument("--status-every", type=float, default=10.0,
                     help="Cetak status tiap N detik.")
+    # [Firebase] Argumen publisher (Desain §4.2 butir 4).
+    ap.add_argument("--publish-every", type=float, default=10.0,
+                    help="Kirim status + stages ke Firebase tiap N detik "
+                         "(default: %(default)s; ikut cadence §3.5).")
+    ap.add_argument("--no-firebase", action="store_true",
+                    help="Matikan publisher Firebase sepenuhnya — demo "
+                         "jalan seperti tanpa Firebase.")
+    # [Stream] Stream video hasil olahan ke MediaMTX (opsional).
+    ap.add_argument("--publish-stream", default=None, metavar="RTMP_URL",
+                    help="Kirim video berlabel ke MediaMTX lewat RTMP "
+                         "(mis. rtmp://127.0.0.1:1935/live/processed) "
+                         "supaya aplikasi memutar video hasil olahan, "
+                         "bukan stream mentah. Butuh ffmpeg di PATH; "
+                         "kalau ffmpeg tidak ada, demo jalan tanpa "
+                         "streaming. Default: mati (None).")
     ap.add_argument("--reconnect-attempts", type=int, default=5,
                     help="Coba sambung ulang stream putus sebanyak ini.")
     ap.add_argument("--reconnect-delay", type=float, default=2.0,
@@ -631,6 +703,70 @@ def main(argv=None):
     print(f"Stream: {vw}x{vh} @ {src_fps:.1f} fps; "
           f"deteksi tiap {args.detect_every} frame baca.")
 
+    # [Stream] Proses ffmpeg untuk video hasil olahan (opsional,
+    # --publish-stream). Dibuat SEBELUM publish info stream, supaya
+    # /stream/info yang dikirim ke Firebase sudah memakai URL olahan
+    # kalau stream ini benar jalan. Gagal start = demo jalan seperti
+    # biasa tanpa streaming, dan /stream/info tetap URL mentah.
+    stream_proc = None
+    stream_ok = False
+    if args.publish_stream:
+        stream_proc = start_stream_process(args.publish_stream, vw, vh)
+        stream_ok = stream_proc is not None
+    # [Stream] Restart otomatis: berapa kali pipa sudah dicoba
+    # dinyalakan lagi, dan kapan terakhir kali mencoba (jeda min.
+    # 5 dtk antar percobaan supaya tidak spam restart tiap frame).
+    stream_restarts = 0
+    last_stream_retry = 0.0
+
+    # [Firebase] Publisher (Desain §4.2 butir 1): dibuat sekali di sini,
+    # setelah stream terbuka. Kalau gagal dibuat/diimpor, demo TETAP
+    # jalan tanpa Firebase (log peringatan saja) — Firebase tidak
+    # pernah jadi syarat jalan demo.
+    publisher = None
+    if not args.no_firebase:
+        try:
+            # [Firebase] Jebakan sys.path: saat script dijalankan dari
+            # repo root, sys.path[0] adalah backend/integration, bukan
+            # repo root — tanpa ini publisher tidak bisa mengimpor
+            # backend.api.firebase_client dan diam-diam jadi no-op.
+            # Tambah juga folder script sendiri secara eksplisit: di
+            # laptop B impor firebase_publisher gagal walau filenya ada
+            # di folder ini (12:01 WIB 24 Nov) — dengan ini impor tidak
+            # lagi bergantung pada sys.path[0] bawaan Python.
+            _script_dir = os.path.dirname(os.path.abspath(__file__))
+            for _p in (repo_root, _script_dir):
+                if _p not in sys.path:
+                    sys.path.insert(0, _p)
+            from firebase_publisher import (  # noqa: E402
+                FirebasePublisher, build_stage1_status,
+                build_stage2_status, build_stage3_status,
+                build_stream_info, build_processed_stream_info,
+                wib_date_str, wib_time_str,
+            )
+            publisher = FirebasePublisher(
+                publish_interval_s=args.publish_every)
+            if is_url(args.source):
+                # Hanya untuk sumber RTSP: file lokal bukan stream
+                # online, jadi jangan klaim is_online=True untuknya.
+                # [Stream] Kalau video hasil olahan di-stream dan
+                # ffmpeg benar jalan (stream_ok), aplikasi harus
+                # memutar URL olahan itu — bukan stream mentah.
+                if stream_ok:
+                    publisher.publish_stream_info(
+                        build_processed_stream_info(args.source))
+                else:
+                    publisher.publish_stream_info(build_stream_info())
+            if scorer is None:
+                # [Firebase] Stage 3 nonaktif: tulis IDLE sekali di
+                # awal (§2.5); update berkala stage3 dilewati di tick().
+                publisher.publish_stages(
+                    None, None, build_stage3_status(None))
+        except Exception as exc:  # noqa: BLE001 — demo tidak boleh mati
+            print(f"PERINGATAN [Firebase]: publisher tidak bisa dibuat "
+                  f"({exc}) — demo lanjut tanpa Firebase.")
+            publisher = None
+
     writer = None
     if not args.no_save:
         writer = cv2.VideoWriter(
@@ -763,11 +899,61 @@ def main(argv=None):
                                   f"skor {summary['mean_score']:.2f} "
                                   f"(ambang {summary['threshold']:.2f}) "
                                   "[PROVISIONAL]", flush=True)
+                            # [Firebase] Catat transisi kesehatan
+                            # (Desain §4.2 butir 3) — satu-satunya tempat
+                            # insiden dicatat; jangan di blok status,
+                            # nanti duplikat tiap 10 detik.
+                            if publisher is not None:
+                                publisher.note_health_transition(
+                                    summary["track_id"],
+                                    publisher.prev_health(
+                                        summary["track_id"]),
+                                    summary["health"],
+                                    summary["mean_score"],
+                                    summary["cause"],
+                                    wib_date_str(), wib_time_str(),
+                                    threshold=summary.get("threshold"),
+                                    duration_sec=int(
+                                        args.stage3_buffer_s))
 
             # --- Gambar + tampilkan + rekam ---
             annotated = draw_tracks(frame.copy(), cur, states, CLASS_COLORS)
             if writer is not None:
                 writer.write(annotated)
+            # [Stream] Kirim frame berlabel ke MediaMTX (video hasil
+            # olahan untuk aplikasi) — di samping rekaman file, bukan
+            # penggantinya. Kalau ffmpeg mati / pipa putus di tengah
+            # jalan, COBA NYALAKAN LAGI (maks 5x, jeda min. 5 dtk
+            # antar percobaan) — jangan matikan streaming selamanya,
+            # karena aplikasi tidak mencoba lagi sendiri: sekali
+            # player error, tampilannya tetap "No Live Stream
+            # Connected" sampai URL berubah atau aplikasi dibuka
+            # ulang. Demo, rekaman, dan Firebase tetap jalan normal
+            # selama percobaan restart.
+            if stream_proc is not None:
+                if stream_proc.poll() is not None:
+                    print("PERINGATAN [Stream]: ffmpeg berhenti — "
+                          "coba nyalakan lagi.")
+                    stream_proc = None
+                else:
+                    try:
+                        stream_proc.stdin.write(annotated.tobytes())
+                    except (BrokenPipeError, OSError) as exc:
+                        print(f"PERINGATAN [Stream]: pipa ffmpeg putus "
+                              f"({exc}) — coba nyalakan lagi.")
+                        stream_proc = None
+            if (stream_proc is None and args.publish_stream
+                    and stream_restarts < 5
+                    and time.monotonic() - last_stream_retry >= 5.0):
+                last_stream_retry = time.monotonic()
+                stream_restarts += 1
+                print(f"[Stream] Restart ffmpeg "
+                      f"(percobaan {stream_restarts}/5) ...")
+                stream_proc = start_stream_process(
+                    args.publish_stream, vw, vh)
+                if stream_proc is None:
+                    print("[Stream] Restart gagal — coba lagi 5 dtk "
+                          "berikutnya (kalau masih ada jatah).")
             if display_ok:
                 try:
                     cv2.imshow(args.window_title, annotated)
@@ -793,6 +979,39 @@ def main(argv=None):
                                f"dicurigai {hc.get('dicurigai', 0)} "
                                f"sakit {hc.get('sakit', 0)} [PROV]")
                 print(status, flush=True)
+                # [Firebase] Publish status + stages (Desain §4.2
+                # butir 2) — tick() yang mengatur cadence
+                # (--publish-every, default 10 detik, §3.5), jadi
+                # panggilan di tiap blok status aman dan tidak
+                # menulis tiap frame.
+                if publisher is not None:
+                    snapshot = publisher.build_flock_snapshot(
+                        states, label_counts, health_counts(states),
+                        scorer, el, active_tracks=len(cur_ids))
+                    stages = {
+                        "stage1": build_stage1_status(
+                            fps=max(proc_idx + 1, 1) / el,
+                            active_tracks=len(cur_ids),
+                            status="HEALTHY"),
+                        "stage2": build_stage2_status(
+                            n_clips, el,
+                            last_classified_at=max(
+                                (st.last_classified
+                                 for st in states.values()),
+                                default=None),
+                            now=now),
+                        # [Firebase] Stage 3 nonaktif -> None: update
+                        # berkala stage3 dilewati (§2.5, IDLE sudah
+                        # ditulis sekali saat start).
+                        "stage3": (build_stage3_status(
+                            scorer,
+                            health_scores=[
+                                st.health_score for st in states.values()
+                                if st.health_score is not None],
+                            buffer_s=args.stage3_buffer_s)
+                            if scorer is not None else None),
+                    }
+                    publisher.tick(now, snapshot, stages, wib_date_str())
                 last_status = now
     except KeyboardInterrupt:
         print("\nBerhenti (Ctrl+C).")
@@ -800,6 +1019,21 @@ def main(argv=None):
         cap.release()
         if writer is not None:
             writer.release()
+        # [Stream] Matikan ffmpeg (kalau masih jalan): tutup stdin
+        # supaya ffmpeg selesai menulis, lalu terminate.
+        if stream_proc is not None:
+            try:
+                stream_proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                stream_proc.terminate()
+                stream_proc.wait(timeout=5)
+            except Exception:
+                try:
+                    stream_proc.kill()
+                except Exception:
+                    pass
         if display_ok:
             cv2.destroyAllWindows()
 
