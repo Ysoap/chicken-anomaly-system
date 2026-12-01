@@ -8,7 +8,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.*
@@ -83,20 +82,10 @@ fun StageDiagnosticsScreen(
             )
         )
 
-        // Stage 3: Macro-Temporal Anomaly Detection
-        StageCard(
-            title = "Stage 3: Unsupervised Anomaly Detection",
-            icon = Icons.Default.Sensors,
-            status = stagesStatus.stage3.status,
-            modelName = stagesStatus.stage3.model,
-            trackerName = "32-step LSTM Sequence",
-            details = listOf(
-                "Cadence" to String.format(java.util.Locale.US, "%.1f s", stagesStatus.stage3.cadence_sec),
-                "Loss (MSE)" to String.format(java.util.Locale.US, "%.4f", stagesStatus.stage3.reconstruction_loss),
-                "Threshold" to String.format(java.util.Locale.US, "%.4f (P99)", stagesStatus.stage3.threshold),
-                "Features" to "12 Spatio-Temporal Metrics"
-            )
-        )
+        // TKT-012 (keputusan dosen 1 Des 2026): kartu Stage 3
+        // ("Stage 3: Unsupervised Anomaly Detection" + Loss MSE + Threshold P99)
+        // disembunyikan — aplikasi Stage 2 saja. Logika Stage 3 tidak dihapus,
+        // hanya UI-nya yang tidak tampil.
     }
 }
 

@@ -6,7 +6,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.chickendetect.data.settings.SettingsRepository
 import com.chickendetect.viewmodel.SettingsViewModel
 
 /**
@@ -23,9 +21,11 @@ import com.chickendetect.viewmodel.SettingsViewModel
  *
  * Stream URLs: /stream/info (Firebase) is the source of truth. The fields
  * below are MANUAL OVERRIDES only — leave them blank to follow /stream/info.
- * The threshold slider uses the backend's reconstruction-error scale
- * (0.5–5.0, default 2.268); it sets the threshold shown by the anomaly
- * gauge. The flock status (NORMAL / WARNING / CRITICAL) is still computed
+ *
+ * TKT-012 (keputusan dosen 1 Des 2026): slider threshold disembunyikan —
+ * aplikasi Stage 2 saja. Logika threshold (SettingsRepository +
+ * SettingsViewModel) tidak dihapus, hanya UI-nya yang tidak tampil.
+ * The flock status (NORMAL / WARNING / CRITICAL) is still computed
  * by the backend.
  *
  * The Circadian / Night Mode toggle was removed: no night-mode logic exists
@@ -41,7 +41,6 @@ fun SettingsScreen(
     val effectiveRtspUrl by viewModel.effectiveRtspUrl.collectAsState()
     val effectiveHlsUrl by viewModel.effectiveHlsUrl.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
-    val sensitivity by viewModel.threshold.collectAsState()
 
     // Text fields keep local state while typing; persisted on every change.
     // The stored value is copied in once it arrives from DataStore (the flow
@@ -130,48 +129,9 @@ fun SettingsScreen(
             }
         }
 
-        // Anomaly Detection Threshold
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = "Detection Sensitivity", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "Threshold: ${String.format(java.util.Locale.US, "%.3f", sensitivity)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Slider(
-                    value = sensitivity,
-                    onValueChange = { viewModel.setThreshold(it) },
-                    valueRange = SettingsRepository.THRESHOLD_MIN..SettingsRepository.THRESHOLD_MAX
-                )
-
-                Text(
-                    text = "Higher values reduce false alarms; lower values detect subtle anomalies sooner.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Text(
-                    text = "Skala reconstruction error LSTM-AE (backend: 2.268). Slider ini mengatur ambang gauge di layar Live Monitor; status kandang (NORMAL / WARNING / CRITICAL) tetap dihitung backend.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        // TKT-012 (keputusan dosen 1 Des 2026): kartu slider threshold
+        // ("Detection Sensitivity") disembunyikan — aplikasi Stage 2 saja.
+        // Logika threshold tidak dihapus, hanya UI-nya yang tidak tampil.
 
         // Notifications
         Card(

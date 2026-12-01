@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.chickendetect.ui.components.AnomalyGauge
 import com.chickendetect.ui.components.BehaviorDistributionBar
 import com.chickendetect.ui.components.LiveVideoPlayer
 import com.chickendetect.ui.theme.AnomalyCritical
@@ -36,7 +35,6 @@ fun LiveMonitorScreen(
     val flockStatus by viewModel.flockStatus.collectAsState()
     val streamInfo by viewModel.streamInfo.collectAsState()
     val effectiveStreamUrl by viewModel.effectiveStreamUrl.collectAsState()
-    val gaugeThreshold by viewModel.threshold.collectAsState()
     val scrollState = rememberScrollState()
 
     val statusColor = when (flockStatus.status.uppercase()) {
@@ -136,7 +134,11 @@ fun LiveMonitorScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Anomaly Score Gauge & Key Flock Metrics Card
+        // Key Flock Metrics Card
+        // TKT-012 (keputusan dosen 1 Des 2026): kartu "Flock Anomaly Index" +
+        // AnomalyGauge (skor + threshold 2.268) disembunyikan — aplikasi Stage 2
+        // saja. Flock Count dan Active Tracks tetap ditampilkan. Logika Stage 3
+        // tidak dihapus, hanya UI-nya yang tidak tampil.
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
@@ -146,37 +148,10 @@ fun LiveMonitorScreen(
                 modifier = Modifier
                     .padding(16.dp)
                     .fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Flock Anomaly Index",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Unsupervised LSTM reconstruction error computed over temporal flock tracks.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        MetricBadge(label = "Flock Count", value = "${flockStatus.flock_count}")
-                        MetricBadge(label = "Active Tracks", value = "${flockStatus.active_tracks}")
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                AnomalyGauge(
-                    score = flockStatus.anomaly_score,
-                    // Persisted gauge threshold (backend scale, default 2.268).
-                    // The status pill above still comes from the backend's own status.
-                    threshold = gaugeThreshold.toDouble()
-                )
+                MetricBadge(label = "Flock Count", value = "${flockStatus.flock_count}")
+                MetricBadge(label = "Active Tracks", value = "${flockStatus.active_tracks}")
             }
         }
 
@@ -218,12 +193,12 @@ fun LiveMonitorScreen(
                 // dan "Inspect →" terjepit sampai ter-render vertikal huruf per huruf.
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "3-Stage CV Pipeline Diagnostics",
+                        text = "2-Stage CV Pipeline Diagnostics",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Stage 1: RT-DETR • Stage 2: VideoMAE • Stage 3: LSTM-AE",
+                        text = "Stage 1: RT-DETR • Stage 2: VideoMAE",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.Gray,
                         maxLines = 1,
