@@ -37,12 +37,6 @@ fun LiveMonitorScreen(
     val effectiveStreamUrl by viewModel.effectiveStreamUrl.collectAsState()
     val scrollState = rememberScrollState()
 
-    val statusColor = when (flockStatus.status.uppercase()) {
-        "CRITICAL" -> AnomalyCritical
-        "WARNING" -> AnomalyWarning
-        else -> AnomalyNormal
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -55,7 +49,7 @@ fun LiveMonitorScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Judul diberi weight agar pill status selalu kebagian lebar (tidak terdesak).
+            // Judul diberi weight agar tidak terdesak.
             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(
                     text = "Live Flock Monitor",
@@ -69,28 +63,9 @@ fun LiveMonitorScreen(
                 )
             }
 
-            // Realtime Flock Status Pill
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(statusColor.copy(alpha = 0.15f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = if (flockStatus.status.equals("NORMAL", true)) Icons.Default.CheckCircle else Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = statusColor,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = flockStatus.status.uppercase(),
-                    color = statusColor,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            // TKT-012 (keputusan dosen 1 Des 2026): pill status
+            // NORMAL/WARNING/CRITICAL dihapus — aplikasi Stage 2 saja, isinya
+            // selalu NORMAL karena status itu dihitung dari skor Stage 3.
         }
 
         Spacer(modifier = Modifier.height(16.dp))

@@ -133,36 +133,9 @@ fun SettingsScreen(
         // ("Detection Sensitivity") disembunyikan — aplikasi Stage 2 saja.
         // Logika threshold tidak dihapus, hanya UI-nya yang tidak tampil.
 
-        // Notifications
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = "Alerts", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Push Notifications (FCM)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        Text(text = "Receive alerts on critical flock anomaly events", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = notificationsEnabled,
-                        onCheckedChange = { viewModel.setNotificationsEnabled(it) }
-                    )
-                }
-            }
-        }
+        // TKT-012 (keputusan dosen 1 Des 2026): kartu "Alerts" (Push
+        // Notifications FCM untuk anomaly) disembunyikan — aplikasi Stage 2
+        // saja, tidak ada lagi alarm anomaly. Langganan topik juga dimatikan
+        // di MainActivity.
     }
 }

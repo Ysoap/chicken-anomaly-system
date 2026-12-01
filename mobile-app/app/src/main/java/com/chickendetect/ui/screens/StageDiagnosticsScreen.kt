@@ -98,8 +98,6 @@ private fun StageCard(
     trackerName: String,
     details: List<Pair<String, String>>
 ) {
-    val statusColor = if (status.equals("HEALTHY", true)) AnomalyNormal else AnomalyWarning
-
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
@@ -111,9 +109,7 @@ private fun StageCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Row judul diberi weight(1f) agar badge status selalu kebagian
-                // lebar penuh; tanpa weight, judul panjang mendesak badge sampai
-                // "HEALTHY" ter-wrap (Stage 1) atau bertumpuk vertikal (Stage 3).
+                // Row judul diberi weight(1f) agar tidak terdesak.
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically
@@ -123,32 +119,9 @@ private fun StageCard(
                     Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
 
-                // Health status badge
-                Row(
-                    modifier = Modifier
-                        .padding(start = 8.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(statusColor.copy(alpha = 0.15f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (status.equals("HEALTHY", true)) Icons.Default.CheckCircle else Icons.Default.Error,
-                        contentDescription = null,
-                        tint = statusColor,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = status.uppercase(),
-                        color = statusColor,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        // Badge tidak boleh ter-wrap: satu baris selalu.
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                // TKT-012 (keputusan dosen 1 Des 2026): badge status (HEALTHY)
+                // dihapus — aplikasi Stage 2 saja. Kartu + angkanya (fps, latency,
+                // active tracks, klip/detik) dipertahankan sebagai bukti demo jalan.
             }
 
             Spacer(modifier = Modifier.height(10.dp))

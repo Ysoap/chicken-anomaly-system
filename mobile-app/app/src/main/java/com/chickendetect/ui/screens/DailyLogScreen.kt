@@ -171,24 +171,14 @@ fun DailyLogScreen(
         }
 
         // Daily Summary KPI Cards
+        // TKT-012 (keputusan dosen 1 Des 2026): kartu "Total Anomalies" dan
+        // "Peak Anomaly" disembunyikan — aplikasi Stage 2 saja, nilainya akan
+        // selalu 0. Yang dipertahankan: "Avg Flock Size".
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                SummaryCard(
-                    modifier = Modifier.weight(1f),
-                    title = "Total Anomalies",
-                    value = "${dailyLog.summary.total_anomalies}",
-                    accentColor = if (dailyLog.summary.total_anomalies > 0) AnomalyCritical else Color.Gray
-                )
-                SummaryCard(
-                    modifier = Modifier.weight(1f),
-                    title = "Peak Anomaly",
-                    value = String.format(java.util.Locale.US, "%.3f", dailyLog.summary.peak_anomaly_score),
-                    subtitle = dailyLog.summary.peak_time,
-                    accentColor = AnomalyWarning
-                )
                 SummaryCard(
                     modifier = Modifier.weight(1f),
                     title = "Avg Flock Size",
@@ -233,39 +223,9 @@ fun DailyLogScreen(
             }
         }
 
-        // Incident Timeline Header
-        item {
-            Text(
-                text = "Incident Log (${dailyLog.incidents.size} events)",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        // List of Incidents for the Day
-        if (dailyLog.incidents.isEmpty()) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "No anomaly incidents logged for this date.",
-                        color = Color.Gray,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-        } else {
-            items(dailyLog.incidents) { incident ->
-                IncidentCard(
-                    incident = incident,
-                    onClick = { viewModel.selectIncident(incident) }
-                )
-            }
-        }
+        // TKT-012 (keputusan dosen 1 Des 2026): Incident Timeline
+        // disembunyikan — aplikasi Stage 2 saja. Daftar insiden anomaly
+        // (dari Stage 3) tidak akan pernah ada isinya lagi.
 
         item {
             Spacer(modifier = Modifier.height(16.dp))

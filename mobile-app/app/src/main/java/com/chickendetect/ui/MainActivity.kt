@@ -45,13 +45,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Subscribe to the backend's anomaly-alert topic ("anomalies") when the
-        // user wants push notifications (persisted setting, default on). The
-        // Settings toggle can unsubscribe again at any time.
+        // TKT-012 (keputusan dosen 1 Des 2026): langganan topik anomaly
+        // ("anomalies") dimatikan — aplikasi Stage 2 saja, tidak ada lagi
+        // notifikasi anomaly.
         lifecycleScope.launch {
-            val notificationsEnabled =
-                SettingsRepository(applicationContext).notificationsEnabled.first()
-            FcmTopic.setSubscribed(notificationsEnabled)
+            FcmTopic.setSubscribed(false)
         }
 
         setContent {
