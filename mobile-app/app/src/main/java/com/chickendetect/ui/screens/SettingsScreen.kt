@@ -66,8 +66,10 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // TKT-012 (keputusan dosen 1 Des 2026): judul "System & Alert Settings"
+        // jadi "System Settings" — tidak ada lagi pengaturan alert.
         Text(
-            text = "System & Alert Settings",
+            text = "System Settings",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
