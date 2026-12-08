@@ -88,12 +88,26 @@ fun MainAppScaffold() {
                         selected = currentRoute == screen.route,
                         onClick = {
                             if (currentRoute != screen.route) {
-                                navController.navigate(screen.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
+                                // TKT-012 (bug 8 Des 2026): tap tab bawah tidak
+                                // kembali setelah Inspect — navigate() dengan
+                                // popUpTo/restoreState tidak jalan di kasus itu,
+                                // padahal tombol back Android (popBackStack)
+                                // jalan. Jadi coba popBackStack dulu (mekanisme
+                                // yang sama dengan tombol back); kalau rute
+                                // tidak ada di back stack, baru navigate biasa.
+                                if (!navController.popBackStack(
+                                        screen.route,
+                                        inclusive = false,
                                         saveState = true
+                                    )
+                                ) {
+                                    navController.navigate(screen.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
                                     }
-                                    launchSingleTop = true
-                                    restoreState = true
                                 }
                             }
                         }
